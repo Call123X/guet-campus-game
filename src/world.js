@@ -236,6 +236,20 @@ function ribbonEdges(pts, w) {
   return { L, R };
 }
 
+/** 立体花圃边框：沿多边形四周拉出 0.24m 高的土石花池墙 */
+function addFlowerbedWalls(b, pts, baseY, height, col) {
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], c = pts[(i + 1) % pts.length];
+    const dx = c[0] - a[0], dz = c[1] - a[1];
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = -dz / len, nz = dx / len;
+    b.tri([a[0], baseY, a[1]], [c[0], baseY, c[1]], [c[0], baseY + height, c[1]],
+      [0, 0], [len / 3, 0], [len / 3, height], col, [nx, 0, nz]);
+    b.tri([a[0], baseY, a[1]], [c[0], baseY + height, c[1]], [a[0], baseY + height, a[1]],
+      [0, 0], [len / 3, height], [0, height], col, [nx, 0, nz]);
+  }
+}
+
 /** 路缘石：沿边线拉一堵竖墙，人行道才看得出比路面高 */
 function addCurb(b, pts0, w, y0, y1, col, uvScale) {
   const pts = resample(pts0, 7);
@@ -555,76 +569,144 @@ export function buildMountains() {
 
 /* -------------------------------------------------- 木栈道 */
 /** 湖上的木栈道：木板面 + 栏杆立柱，高出水面 1.1m */
+/** 木栈道：木板桥面 + 立柱 + 上下两道横杆 + 侧裙板 */
 function buildBoardwalks(data, terrain) {
   const g = new THREE.Group();
   g.name = 'boardwalk';
   const decks = [];
-  const wood = new THREE.MeshStandardMaterial({ color: 0xb98f5f, roughness: 0.85, metalness: 0 });
-  const rail = new THREE.MeshStandardMaterial({ color: 0x8a6a45, roughness: 0.9, metalness: 0 });
 
-  const TOP = new THREE.Color('#c19a6b');
-  const SIDE = new THREE.Color('#8f6b45');
-  const W = 2.8;
-  const half = W / 2;
+  // 木板纹理：横向铺的板子，带木纹和板缝
+  const plankCanvas = document.createElement('canvas');
+  plankCanvas.width = 256; plankCanvas.height = 128;
+  const pc = plankCanvas.getContext('2d');
+  pc.fillStyle = '#b98a55';
+  pc.fillRect(0, 0, 256, 128);
+  for (let i = 0; i < 16; i++) {
+    pc.fillStyle = i % 2 ? '#a97c48' : '#c1935e';
+    pc.fillRect(0, (i * 8) % 128, 256, 5);
+  }
+  // 木纹细线
+  pc.strokeStyle = 'rgba(90,60,30,0.25)';
+  for (let i = 0; i < 90; i++) {
+    pc.lineWidth = 0.6 + Math.random() * 1.2;
+    pc.beginPath();
+    const y = Math.random() * 128;
+    pc.moveTo(0, y);
+    pc.bezierCurveTo(64, y + (Math.random() * 4 - 2), 192, y + (Math.random() * 4 - 2), 256, y + (Math.random() * 4 - 2));
+    pc.stroke();
+  }
+  const plankTex = new THREE.CanvasTexture(plankCanvas);
+  plankTex.wrapS = plankTex.wrapT = THREE.RepeatWrapping;
+  plankTex.colorSpace = THREE.SRGBColorSpace;
+
+  const matDeck = new THREE.MeshStandardMaterial({ map: plankTex, roughness: 0.82, metalness: 0 });
+  const matWood = new THREE.MeshStandardMaterial({ color: 0x8a6a41, roughness: 0.9, metalness: 0 });
+
+  const DECK_W = 2.8;
+  const half = DECK_W / 2;
+  const POST_H = 0.95;
 
   for (const w of data.water) {
     if (!w.deck || w.level === undefined) continue;
-    const pts = resample(w.deck, 2.2);
+    const pts = resample(w.deck, 2.0);
     if (pts.length < 2) continue;
-    const y = w.level + 1.1;
-    const b = new GeoBuilder();
+    const y = w.level + 1.12;
 
+    // ---- 桥面板：横向木板，UV 按"沿路的距离"铺，板缝垂直于路 ----
+    const db = new GeoBuilder();
+    let dist = 0;
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1], c = pts[i];
       const dx = c[0] - a[0], dz = c[1] - a[1];
       const L = Math.hypot(dx, dz) || 1;
       const nx = -dz / L, nz = dx / L;
-
       const A = [a[0] + nx * half, y, a[1] + nz * half];
       const B = [a[0] - nx * half, y, a[1] - nz * half];
       const C = [c[0] + nx * half, y, c[1] + nz * half];
       const D = [c[0] - nx * half, y, c[1] - nz * half];
-      const uv = (q) => [q[0] * 0.5, q[2] * 0.5];
-
-      // 桥面（朝上）
-      b.tri(A, C, D, uv(A), uv(C), uv(D), TOP, [0, 1, 0]);
-      b.tri(A, D, B, uv(A), uv(D), uv(B), TOP, [0, 1, 0]);
-      // 两侧挡板
-      const T1 = [A[0], y - 0.3, A[2]], T2 = [C[0], y - 0.3, C[2]];
-      const T3 = [B[0], y - 0.3, B[2]], T4 = [D[0], y - 0.3, D[2]];
-      b.tri(A, C, T2, uv(A), uv(C), uv(T2), SIDE, [nx, 0, nz]);
-      b.tri(A, T2, T1, uv(A), uv(T2), uv(T1), SIDE, [nx, 0, nz]);
-      b.tri(B, T4, D, uv(B), uv(T4), uv(D), SIDE, [-nx, 0, -nz]);
-      b.tri(B, T3, T4, uv(B), uv(T3), uv(T4), SIDE, [-nx, 0, -nz]);
+      const u0 = 0.5;                       // 板子横向在 0.5 附近
+      const v0 = dist / 0.42, v1 = (dist + L) / 0.42;   // 每 42cm 一块板
+      const WHITE = new THREE.Color('#ffffff');
+      db.tri(A, C, D, [u0, v0], [u0, v1], [u0, v1], WHITE, [0, 1, 0]);
+      db.tri(A, D, B, [u0, v0], [u0, v1], [u0, v0], WHITE, [0, 1, 0]);
+      // 侧裙板（两片竖着的木板）
+      const SK = 0.28;
+      const T1 = [A[0], y - SK, A[2]], T2 = [C[0], y - SK, C[2]];
+      const T3 = [B[0], y - SK, B[2]], T4 = [D[0], y - SK, D[2]];
+      const EDGE = new THREE.Color('#7c5c36');
+      db.tri(A, C, T2, [0, 0], [1, 0], [1, 1], EDGE, [nx, 0, nz]);
+      db.tri(A, T2, T1, [0, 0], [1, 1], [0, 1], EDGE, [nx, 0, nz]);
+      db.tri(B, T4, D, [0, 0], [1, 0], [1, 1], EDGE, [-nx, 0, -nz]);
+      db.tri(B, T3, T4, [0, 0], [1, 1], [0, 1], EDGE, [-nx, 0, -nz]);
+      dist += L;
     }
+    const deckMesh = new THREE.Mesh(db.build(), matDeck);
+    deckMesh.castShadow = true; deckMesh.receiveShadow = true;
+    if (deckMesh.geometry) g.add(deckMesh);
 
-    const mesh = new THREE.Mesh(b.build(), wood);
-    if (mesh.geometry) {
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      g.add(mesh);
-    }
-
-    // 栏杆立柱
-    const railGroup = new THREE.Group();
-    const postG = new THREE.BoxGeometry(0.1, 1.05, 0.1);
-    const posts = resample(w.deck, 3);
-    for (let i = 0; i < posts.length; i++) {
-      const a = posts[Math.max(0, i - 1)], c = posts[Math.min(posts.length - 1, i + 1)];
+    // ---- 栏杆：立柱 + 上下两道横杆，左右两侧 ----
+    const rb = new GeoBuilder();
+    const nSeg = pts.length;
+    for (let i = 0; i < nSeg; i++) {
+      const a = pts[Math.max(0, i - 1)], c = pts[Math.min(nSeg - 1, i + 1)];
       const dx = c[0] - a[0], dz = c[1] - a[1];
       const L = Math.hypot(dx, dz) || 1;
       const nx = -dz / L, nz = dx / L;
       for (const side of [-1, 1]) {
-        const m = new THREE.Mesh(postG, rail);
-        m.position.set(posts[i][0] + nx * half * side, y + 0.52, posts[i][1] + nz * half * side);
-        railGroup.add(m);
+        const px = pts[i][0] + nx * half * side;
+        const pz = pts[i][1] + nz * half * side;
+        // 立柱：从桥面到 +POST_H
+        addBox(rb, px, y + POST_H / 2 + 0.02, pz, 0.11, POST_H, 0.11, 0, new THREE.Color('#6f552f'));
       }
     }
-    g.add(railGroup);
+    // 两侧横杆：沿整条桥的连续长方体
+    for (const side of [-1, 1]) {
+      const path = offsetPolyline(pts, half * side);
+      for (const railH of [POST_H - 0.48, POST_H - 0.08]) {
+        addRailSegs(rb, path, y + railH, 0.09, new THREE.Color('#7c5c36'));
+      }
+    }
+    const railMesh = new THREE.Mesh(rb.build(), matWood);
+    railMesh.castShadow = true;
+    if (railMesh.geometry) g.add(railMesh);
 
-    decks.push({ p: w.deck, w: W, y: y + 0.02 });
+    decks.push({ p: w.deck, w: DECK_W, y: y + 0.02 });
   }
   return { group: g, decks };
+}
+
+/** 在 (cx,cy,cz) 放一个尺寸 sx*sy*sz、绕 Y 转 yaw 的盒子进 GeoBuilder */
+function addBox(b, cx, cy, cz, sx, sy, sz, yaw, col) {
+  const hx = sx / 2, hy = sy / 2, hz = sz / 2;
+  const cs = Math.cos(yaw), sn = Math.sin(yaw);
+  const P = (x, y, z) => {
+    const X = x * cs + z * sn, Z = -x * sn + z * cs;
+    return [cx + X, cy + y, cz + Z];
+  };
+  const C = [[0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]];
+  for (const [nx, ny, nz] of C) {
+    const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
+    const a = P(nx * hx, ny * hy, nz * hz);
+    const b1 = ax ? P(-nx * hx, ny * hy, nz * hz) : P(nx * hx, -ny * hy, nz * hz);
+    const b2 = ax ? P(-nx * hx, ny * hy, nz * hz) : P(nx * hx, ny * hy, -nz * hz);
+    const d = P(nx * hx, ny * hy, nz * hz);
+    // 统一正面绕向：法线朝外
+    const perp = ax ? 1 : (ay ? 1 : -1);
+    b.tri(a, b1, b2, [0, 0], [1, 0], [1, 1], col, [nx, ny, nz]);
+    b.tri(a, b2, d, [0, 0], [1, 1], [0, 1], col, [nx, ny, nz]);
+  }
+}
+
+/** 沿折线铺一根连续横杆（截面 sq*sq） */
+function addRailSegs(b, path, y, sq, col) {
+  const h = sq / 2;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], c = path[i];
+    const dx = c[0] - a[0], dz = c[1] - a[1];
+    const L = Math.hypot(dx, dz);
+    if (L < 0.02) continue;
+    addBox(b, (a[0] + c[0]) / 2, y, (a[1] + c[1]) / 2, L, sq, sq, Math.atan2(dx, dz), col);
+  }
 }
 
 /* -------------------------------------------------- 贴到地形上 */
@@ -810,10 +892,13 @@ export function buildWorld(scene, data, tex, terrain) {
   // 彩虹大道两侧的花圃：数据生成器输出连续的 flowerbed 多边形。
   // 花圃底座贴地，花带用 instanced 低模花簇表现，沿长边成排种植。
   const flowerB = new GeoBuilder();
+  const flowerWallB = new GeoBuilder();
   const flowerSpots = [];
   for (const g of data.ground) {
     if (g.k !== 'flowerbed') continue;
-    addDrapedPoly(flowerB, g.p, 0.12, new THREE.Color('#8a6b4a'), 1 / 2.5, terrain, 4.5);
+    // 花圃不是一块浮起来的路面：底面贴原地形，四周是实体矮墙，内部土面只抬 24cm。
+    addFlowerbedWalls(flowerWallB, g.p, 0, 0.24, new THREE.Color('#6e5138'));
+    addDrapedPoly(flowerB, g.p, 0.24, new THREE.Color('#8a6b4a'), 1 / 2.5, terrain, 4.5);
     for (let i = 0; i < g.p.length; i++) {
       const a = g.p[i], bb = g.p[(i + 1) % g.p.length];
       const dx = bb[0] - a[0], dz = bb[1] - a[1];
@@ -824,18 +909,28 @@ export function buildWorld(scene, data, tex, terrain) {
       for (let d = 2.5; d < L - 1; d += 3.6) {
         const x = a[0] + ux * d + nx * 0.8;
         const z = a[1] + uz * d + nz * 0.8;
-        const y = terrain ? terrain.sample(x, z) : 0;
+        const y = (terrain ? terrain.sample(x, z) : 0) + 0.24;
         flowerSpots.push({ x, z, y, rot: Math.atan2(ux, uz), color: flowerSpots.length % 5 });
       }
     }
   }
   const flowerGeo = flowerB.build();
   if (flowerGeo) {
-    const flowerMesh = new THREE.Mesh(drape(flowerGeo, terrain), matPaver.clone());
-    flowerMesh.name = 'rainbow-flowerbeds';
+    // addDrapedPoly 已经采样地形高度，不能再 drape 一遍，否则整个花圃会漂浮。
+    const flowerMesh = new THREE.Mesh(flowerGeo, matPaver.clone());
+    flowerMesh.name = 'rainbow-flowerbeds-soil';
     flowerMesh.material.color.set('#7d5a3e');
     flowerMesh.receiveShadow = true;
     group.add(flowerMesh);
+  }
+  const flowerWallGeo = flowerWallB.build();
+  if (flowerWallGeo) {
+    const flowerWalls = new THREE.Mesh(drape(flowerWallGeo, terrain), matPaver.clone());
+    flowerWalls.name = 'rainbow-flowerbeds-walls';
+    flowerWalls.material.color.set('#8a6b4a');
+    flowerWalls.castShadow = true;
+    flowerWalls.receiveShadow = true;
+    group.add(flowerWalls);
   }
   if (flowerSpots.length) group.add(makeFlowers(flowerSpots));
 
@@ -1409,7 +1504,7 @@ function makeFlowers(spots) {
   for (let i = 0; i < spots.length; i++) {
     const s = spots[i];
     const sc = 0.75 + (i % 5) * 0.08;
-    p.set(s.x, s.y + 0.12, s.z);
+    p.set(s.x, s.y + 0.02, s.z);
     q.setFromAxisAngle(up, s.rot);
     scale.set(sc, sc, sc);
     m.compose(p, q, scale);
