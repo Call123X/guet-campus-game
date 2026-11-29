@@ -5,7 +5,7 @@ import { createInterior } from './interior.js';
 import { createGuard, poseGuard } from './guard.js';
 import { Net } from './net.js';
 import { Heights } from './heights.js';
-import { loadTerrain } from './terrain.js';
+import { loadTerrain, carveLakes } from './terrain.js';
 import { SaveStore, localAdapter, emptyState } from './save.js';
 import { buildLandmarks } from './landmarks.js';
 import { Player, ThirdPersonCamera, CollisionGrid } from './player.js';
@@ -151,9 +151,37 @@ function toggleCreative() {
 const HOSPITAL = { x: 187.5, z: -480.3 };
 const HOSPITAL_DOOR = { x: 187.5, z: -480.3 - 12 };
 
+let _roadSegs = null;
+function roadSegs() {
+  if (_roadSegs) return _roadSegs;
+  _roadSegs = [];
+  for (const r of data.roads) {
+    if (r.k === 'river') continue;
+    for (let i = 1; i < r.p.length; i++) {
+      _roadSegs.push([r.p[i - 1][0], r.p[i - 1][1], r.p[i][0], r.p[i][1]]);
+    }
+  }
+  return _roadSegs;
+}
+
+// 桥上不淹人：湖面沿路挖过走廊，这里判定也要一致
+function inCorridor(x, z, half) {
+  for (const s of roadSegs()) {
+    if (Math.abs(x - s[0]) > 300 && Math.abs(x - s[2]) > 300) continue;
+    const dx = s[2] - s[0], dz = s[3] - s[1];
+    const l2 = dx * dx + dz * dz;
+    let t = l2 ? ((x - s[0]) * dx + (z - s[1]) * dz) / l2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const qx = s[0] + t * dx, qz = s[1] + t * dz;
+    if (Math.hypot(x - qx, z - qz) < half) return true;
+  }
+  return false;
+}
+
 function isInWater(x, z) {
   for (const a of world.waterAreas) {
     if (x < a.minX || x > a.maxX || z < a.minZ || z > a.maxZ) continue;
+    if (a.cutW && inCorridor(x, z, a.cutW / 2)) continue;
     if (pointInPoly(x, z, a.p)) return true;
   }
   for (const r of world.rivers) {
@@ -603,7 +631,11 @@ async function boot() {
 
   txt.textContent = '正在加载地形…';
   let terrain = null;
-  try { terrain = await loadTerrain(); } catch (e) { console.warn('地形加载失败，退回平地', e); }
+  try {
+    terrain = await loadTerrain();
+    // 把湖挖出来：水面是平的，地形必须比水面低，不然只是一层贴在地上的水
+    carveLakes(terrain, data.water, data.roads);
+  } catch (e) { console.warn('地形加载失败，退回平地', e); }
 
   txt.textContent = '正在搭建 177 栋楼…';
   world = buildWorld(scene, data, tex, terrain);
@@ -628,6 +660,8 @@ async function boot() {
 
   bindMapDrag();
   crowd = new Crowd(scene, data.roads, 70, heights);
+  // 地标（南门、湖边亭子、看台、图书馆）：之前调用被删掉了，补回来，失败也不影响主场景
+  try { buildLandmarks(scene, data, terrain); } catch (e) { console.warn('地标加载失败', e); }
 
   // 学生角色（CC0，Quaternius + 32 骨骼动画），支持在面板里切换
   const tag = document.getElementById('avatarTag');

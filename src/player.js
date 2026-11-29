@@ -738,7 +738,7 @@ export class Player {
     const dropR = legLen(legs[1].rotation.x, Math.abs(knees[1].rotation.x));
     const support = Math.max(dropL, dropR);
     const bob = air ? 0 : Math.abs(Math.sin(p)) * 0.012 * k;
-    hips.position.y = support + bob + 0.014;
+    hips.position.y = support + bob + 0.024;
 
     hips.rotation.x = -k * 0.07;
     hips.rotation.z = Math.sin(p) * 0.03 * k;
@@ -764,7 +764,7 @@ export class Player {
       this.mesh.updateMatrixWorld(true);
       const a = soles[0].getWorldPosition(_v1).y;
       const b = soles[1].getWorldPosition(_v2).y;
-      hips.position.y -= (Math.min(a, b) - this.pos.y) - 0.014;
+      hips.position.y -= (Math.min(a, b) - this.pos.y) - 0.026;
     }
   }
 }

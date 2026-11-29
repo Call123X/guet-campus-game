@@ -117,7 +117,8 @@ function ribbonQuads(pts, w) {
 }
 
 // 沿折线每 9m 画一段 3.6m 的车道虚线
-function addDashes(b, pts, y, col) {
+function addDashes(b, pts0, y, col) {
+  const pts = resample(pts0, 7);
   let carry = 0;
   for (let i = 0; i < pts.length - 1; i++) {
     const [x1, z1] = pts[i], [x2, z2] = pts[i + 1];
@@ -163,7 +164,24 @@ function roadShade(lat, x, z, strength = 1) {
   return Math.max(0.55, Math.min(1.18, 1 - (rut + mid) * strength + (blotch + grain) * strength));
 }
 
-function addRibbon(b, pts, w, y, col, uvScale, shade) {
+/** 折线按最大间距重采样：路带太长的话，中间会横跨山头切进地形里 */
+function resample(pts, maxLen = 7) {
+  if (pts.length < 2) return pts;
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const n = Math.max(1, Math.ceil(L / maxLen));
+    for (let k = 1; k <= n; k++) {
+      const t = k / n;
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  return out;
+}
+
+function addRibbon(b, pts0, w, y, col, uvScale, shade) {
+  const pts = resample(pts0, 4);
   const quads = ribbonQuads(pts, w);
   for (const q of quads) {
     const [a, bb, c, d] = q;
@@ -180,7 +198,8 @@ function addRibbon(b, pts, w, y, col, uvScale, shade) {
 }
 
 /** 把折线整体沿法向平移，用来铺两侧人行道 */
-function offsetPolyline(pts, dist) {
+function offsetPolyline(pts0, dist) {
+  const pts = resample(pts0, 7);
   const n = pts.length;
   const out = [];
   for (let i = 0; i < n; i++) {
@@ -218,7 +237,8 @@ function ribbonEdges(pts, w) {
 }
 
 /** 路缘石：沿边线拉一堵竖墙，人行道才看得出比路面高 */
-function addCurb(b, pts, w, y0, y1, col, uvScale) {
+function addCurb(b, pts0, w, y0, y1, col, uvScale) {
+  const pts = resample(pts0, 7);
   const { L, R } = ribbonEdges(pts, w);
   for (const [edge, sign] of [[L, 1], [R, -1]]) {
     for (let i = 0; i < edge.length - 1; i++) {
@@ -238,7 +258,8 @@ function addCurb(b, pts, w, y0, y1, col, uvScale) {
 }
 
 /** 台阶：一级一级的实体，踩上去高度真的会变 */
-function addSteps(b, pts, w, col, uvScale) {
+function addSteps(b, pts0, w, col, uvScale) {
+  const pts = resample(pts0, 7);
   const cum = [0];
   for (let i = 1; i < pts.length; i++) {
     cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
@@ -537,7 +558,7 @@ export function buildMountains() {
  * 把多边形切成小三角形再贴地。
  * 直接 drape 大三角形是不行的：三角形只有三个顶点，中间跨过山头就会整片浮在空中。
  */
-export function addDrapedPoly(b, pts, yOff, col, uvScale, terrain, maxEdge = 9) {
+export function addDrapedPoly(b, pts, yOff, col, uvScale, terrain, maxEdge = 9, skip = null, flatY = null) {
   const contour = pts.map(([x, z]) => V2(x, z));
   let tris;
   try { tris = THREE.ShapeUtils.triangulateShape(contour, []); } catch (e) { return; }
@@ -586,7 +607,13 @@ export function addDrapedPoly(b, pts, yOff, col, uvScale, terrain, maxEdge = 9) 
   }
 
   for (const [a, bb, c] of out) {
-    const h = (p) => (terrain ? terrain.sample(p[0], p[1]) : 0) + yOff;
+    if (skip) {
+      const mx = (a[0] + bb[0] + c[0]) / 3;
+      const mz = (a[1] + bb[1] + c[1]) / 3;
+      if (skip(mx, mz)) continue;
+    }
+    // flatY 给了就说明这是水面：湖面必须是一个水平面，跟着地形起伏会变成"山坡上的水渍"
+    const h = flatY !== null ? () => flatY : (p) => (terrain ? terrain.sample(p[0], p[1]) : 0) + yOff;
     b.tri(
       [a[0], h(a), a[1]], [bb[0], h(bb), bb[1]], [c[0], h(c), c[1]],
       [a[0] * uvScale, a[1] * uvScale], [bb[0] * uvScale, bb[1] * uvScale], [c[0] * uvScale, c[1] * uvScale],
@@ -596,11 +623,20 @@ export function addDrapedPoly(b, pts, yOff, col, uvScale, terrain, maxEdge = 9) 
 }
 
 /** 把一批顶点按地形抬高（用于道路、草地、广场这些跟着地面走的表面） */
-function drape(geo, terrain) {
+function drape(geo, terrain, radius = 0) {
   if (!geo || !terrain) return geo;
   const p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) {
-    p.setY(i, p.getY(i) + terrain.sample(p.getX(i), p.getZ(i)));
+    const x = p.getX(i), z = p.getZ(i);
+    let h = terrain.sample(x, z);
+    if (radius > 0) {
+      // 取周围几个点的最大值：地形是三角面，路带顶点之间是直线，
+      // 只采样中心点会在凸起处切进地形里（实测最深切进去 24cm）
+      h = Math.max(h,
+        terrain.sample(x + radius, z), terrain.sample(x - radius, z),
+        terrain.sample(x, z + radius), terrain.sample(x, z - radius));
+    }
+    p.setY(i, p.getY(i) + h);
   }
   p.needsUpdate = true;
   geo.computeVertexNormals();
@@ -752,42 +788,78 @@ export function buildWorld(scene, data, tex, terrain) {
           addCurb(curbB, offsetPolyline(r.p, side * (r.w / 2)), 0.06, 0, CURB_Y, WALK, 1 / 3.5); // 靠路那侧的缘石
         }
       }
-      addRibbon(asphaltB, r.p, r.w, 0.05, WALK, 1 / 5, true);        // 沥青略高于草地，带车辙明暗
-      if (r.w >= 7) addDashes(markB, r.p, 0.09, WALK);
+      addRibbon(asphaltB, r.p, r.w, 0.09, WALK, 1 / 5, true);        // 沥青略高于草地，带车辙明暗
+      if (r.w >= 7) addDashes(markB, r.p, 0.13, WALK);
     } else {
       addRibbon(paverB, r.p, Math.max(r.w, 1.6), 0.18, WALK, 1 / 3.5);  // 步道略高于草地
       addCurb(curbB, r.p, Math.max(r.w, 1.6), 0, 0.18, WALK, 1 / 3.5);
     }
   }
 
-  const roadMesh = new THREE.Mesh(drape(asphaltB.build(), terrain), matAsphalt);
+  const roadMesh = new THREE.Mesh(drape(asphaltB.build(), terrain, 2.5), matAsphalt);
   roadMesh.receiveShadow = true;
   roadMesh.name = 'roads';
   group.add(roadMesh);
 
-  const curbMesh = new THREE.Mesh(drape(curbB.build(), terrain), matPaver);
+  const curbMesh = new THREE.Mesh(drape(curbB.build(), terrain, 2.5), matPaver);
   curbMesh.receiveShadow = true;
   curbMesh.castShadow = true;
   curbMesh.name = 'curbs';
   group.add(curbMesh);
 
-  const stepMesh = new THREE.Mesh(drape(stepB.build(), terrain), matPaver);
+  const stepMesh = new THREE.Mesh(drape(stepB.build(), terrain, 2.5), matPaver);
   stepMesh.receiveShadow = true;
   stepMesh.castShadow = true;
   stepMesh.name = 'steps';
   group.add(stepMesh);
 
-  const walkMesh = new THREE.Mesh(drape(paverB.build(), terrain), matPaver);
+  const walkMesh = new THREE.Mesh(drape(paverB.build(), terrain, 2.5), matPaver);
   walkMesh.receiveShadow = true;
   walkMesh.name = 'sidewalk';
   group.add(walkMesh);
 
-  const markMesh = new THREE.Mesh(drape(markB.build(), terrain), matMark);
+  const markMesh = new THREE.Mesh(drape(markB.build(), terrain, 2.5), matMark);
   markMesh.name = 'markings';
   group.add(markMesh);
 
+  // 手补的湖（桥两边）要沿着路挖一条走廊，不然水会漫到路面上
+  const roadSegs = [];
+  for (const r of data.roads) {
+    if (r.k === 'river') continue;
+    for (let i = 1; i < r.p.length; i++) {
+      roadSegs.push([r.p[i - 1][0], r.p[i - 1][1], r.p[i][0], r.p[i][1], r.w / 2]);
+    }
+  }
+  const segDist2 = (px, pz, ax, az, bx, bz) => {
+    const dx = bx - ax, dz = bz - az;
+    const l2 = dx * dx + dz * dz;
+    let t = l2 ? ((px - ax) * dx + (pz - az) * dz) / l2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const qx = ax + t * dx, qz = az + t * dz;
+    return Math.hypot(px - qx, pz - qz);
+  };
   for (const w of data.water) {
-    addDrapedPoly(waterPoly, w.p, 0.10, new THREE.Color('#ffffff'), 1 / 8, terrain);
+    let skip = null;
+    if (w.cutW) {
+      const half = w.cutW / 2;
+      skip = (x, z) => {
+        for (const s2 of roadSegs) {
+          if (Math.abs(x - s2[0]) > 400 && Math.abs(x - s2[2]) > 400) continue;
+          if (segDist2(x, z, s2[0], s2[1], s2[2], s2[3]) < half) return true;
+        }
+        return false;
+      };
+    }
+    // 水位由 carveLakes 算好并写在 w.level 上：地形已经按这个水位挖成盆地
+    let level = 0.1;
+    if (w.level !== undefined) level = w.level;
+    else if (terrain) {
+      const hs = [];
+      for (const [px, pz] of w.p) hs.push(terrain.sample(px, pz));
+      hs.sort((a, b) => a - b);
+      level = hs[Math.floor(hs.length * 0.3)] + 0.15;
+    }
+    addDrapedPoly(waterPoly, w.p, 0.10, new THREE.Color('#ffffff'), 1 / 8, terrain, 9, skip, level);
   }
   const waterMesh = new THREE.Mesh(waterPoly.build(), matWater);
   waterMesh.name = 'water';
@@ -874,10 +946,12 @@ export function buildWorld(scene, data, tex, terrain) {
       // door 点比墙面外凸 0.3m（用来判断"站在门口"），画门板时要贴回墙面上
       const cx = bd.door[0] - nx * 0.28, cz = bd.door[1] - nz * 0.28;
       const doorH = 2.9;
-      const A = [cx - tx * half, 0, cz - tz * half];
-      const B = [cx + tx * half, 0, cz + tz * half];
-      const C = [cx + tx * half, doorH, cz + tz * half];
-      const D = [cx - tx * half, doorH, cz - tz * half];
+      // 门要立在地面上，不是立在 y=0；地形有起伏，楼基也各不相同
+      const dy = terrain ? terrain.sample(cx, cz) : 0;
+      const A = [cx - tx * half, dy, cz - tz * half];
+      const B = [cx + tx * half, dy, cz + tz * half];
+      const C = [cx + tx * half, dy + doorH, cz + tz * half];
+      const D = [cx - tx * half, dy + doorH, cz - tz * half];
       const dark = new THREE.Color('#2f353a');
       doorB.tri(A, B, C, [0, 0], [1, 0], [1, 1], dark, [nx, 0, nz]);
       doorB.tri(A, C, D, [0, 0], [1, 1], [0, 1], dark, [nx, 0, nz]);
@@ -886,28 +960,28 @@ export function buildWorld(scene, data, tex, terrain) {
       for (const s2 of [-1, 1]) {
         const fx = cx + tx * half * s2, fz = cz + tz * half * s2;
         const w = 0.18;
-        const a1 = [fx - tx * w, 0, fz - tz * w];
-        const b1 = [fx + tx * w, 0, fz + tz * w];
-        const c1 = [fx + tx * w, doorH + 0.12, fz + tz * w];
-        const d1 = [fx - tx * w, doorH + 0.12, fz - tz * w];
+        const a1 = [fx - tx * w, dy, fz - tz * w];
+        const b1 = [fx + tx * w, dy, fz + tz * w];
+        const c1 = [fx + tx * w, dy + doorH + 0.12, fz + tz * w];
+        const d1 = [fx - tx * w, dy + doorH + 0.12, fz - tz * w];
         doorB.tri(a1, b1, c1, [0, 0], [1, 0], [1, 1], frame, [nx, 0, nz]);
         doorB.tri(a1, c1, d1, [0, 0], [1, 1], [0, 1], frame, [nx, 0, nz]);
       }
       // 雨棚
       const oh = 0.12, od = 1.35, oy = 3.15;
-      const p1 = [cx - tx * (half + 0.4), oy, cz - tz * (half + 0.4)];
-      const p2 = [cx + tx * (half + 0.4), oy, cz + tz * (half + 0.4)];
-      const p3 = [cx + tx * (half + 0.4) + nx * od, oy, cz + tz * (half + 0.4) + nz * od];
-      const p4 = [cx - tx * (half + 0.4) + nx * od, oy, cz - tz * (half + 0.4) + nz * od];
+      const p1 = [cx - tx * (half + 0.4), dy + oy, cz - tz * (half + 0.4)];
+      const p2 = [cx + tx * (half + 0.4), dy + oy, cz + tz * (half + 0.4)];
+      const p3 = [cx + tx * (half + 0.4) + nx * od, dy + oy, cz + tz * (half + 0.4) + nz * od];
+      const p4 = [cx - tx * (half + 0.4) + nx * od, dy + oy, cz - tz * (half + 0.4) + nz * od];
       const canopy = new THREE.Color('#b9b3a6');
       doorB.tri(p1, p2, p3, [0, 0], [1, 0], [1, 1], canopy, [0, 1, 0]);
       doorB.tri(p1, p3, p4, [0, 0], [1, 1], [0, 1], canopy, [0, 1, 0]);
       // 门前台阶
       const step = new THREE.Color('#c9c4b9');
-      const q1 = [cx - tx * (half + 0.6), 0.035, cz - tz * (half + 0.6)];
-      const q2 = [cx + tx * (half + 0.6), 0.035, cz + tz * (half + 0.6)];
-      const q3 = [cx + tx * (half + 0.6) + nx * 1.1, 0.035, cz + tz * (half + 0.6) + nz * 1.1];
-      const q4 = [cx - tx * (half + 0.6) + nx * 1.1, 0.035, cz - tz * (half + 0.6) + nz * 1.1];
+      const q1 = [cx - tx * (half + 0.6), dy + 0.035, cz - tz * (half + 0.6)];
+      const q2 = [cx + tx * (half + 0.6), dy + 0.035, cz + tz * (half + 0.6)];
+      const q3 = [cx + tx * (half + 0.6) + nx * 1.1, dy + 0.035, cz + tz * (half + 0.6) + nz * 1.1];
+      const q4 = [cx - tx * (half + 0.6) + nx * 1.1, dy + 0.035, cz - tz * (half + 0.6) + nz * 1.1];
       doorB.tri(q1, q2, q3, [0, 0], [1, 0], [1, 1], step, [0, 1, 0]);
       doorB.tri(q1, q3, q4, [0, 0], [1, 1], [0, 1], step, [0, 1, 0]);
     }
@@ -1143,7 +1217,7 @@ export function buildWorld(scene, data, tex, terrain) {
   }
 
   /* ---------- 校园边界 ---------- */
-  const bpts = campus.map(([x, z]) => new THREE.Vector3(x, 0.6, z));
+  const bpts = campus.map(([x, z]) => new THREE.Vector3(x, (terrain ? terrain.sample(x, z) : 0) + 0.6, z));
   bpts.push(bpts[0].clone());
   /* ---------- 远山（有真实地形就不用了）---------- */
   if (!terrain) {
@@ -1164,7 +1238,7 @@ export function buildWorld(scene, data, tex, terrain) {
       minX = Math.min(minX, x); maxX = Math.max(maxX, x);
       minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
     }
-    return { p: w.p, minX, maxX, minZ, maxZ };
+    return { p: w.p, minX, maxX, minZ, maxZ, cutW: w.cutW || 0 };
   });
   const rivers = data.roads.filter(r => r.k === 'river').map(r => ({ p: r.p, w: r.w }));
 

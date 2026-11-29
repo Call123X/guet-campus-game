@@ -208,8 +208,8 @@ function groundToFeet(root) {
     o.getWorldPosition(v);
     bottom = Math.min(bottom, v.y);
   });
-  // 脚踝骨在脚掌上方几厘米，抬一点让鞋底正好贴地
-  if (bottom < Infinity) root.position.y -= bottom - 0.045;
+  // 脚踝骨在脚掌上方，抬一点点让鞋底贴地（0.012 是实测贴地的量）
+  if (bottom < Infinity) root.position.y -= bottom - 0.012;
 }
 
 export async function loadClipAvatar(url, { height = 1.76 } = {}) {

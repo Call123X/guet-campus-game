@@ -307,6 +307,67 @@ LIBRARY_POLY = [
 ]
 
 
+# ------------------------------------------------------------ 手补水面
+# OSM 里"思援桥/思源桥"只标了桥，桥下的水面没画（或者是以 relation 形式存在，我们没拉）。
+# 这里按桥的位置补两块湖面：沿着桥的走向铺开，中间给道路留出走廊，看起来就是"桥两边是湖"。
+BRIDGE_LAKES = [
+    ("思援桥", 150, 95),
+]
+
+
+def add_bridge_lakes(data):
+    labels = data.get("labels", [])
+    roads = data.get("roads", [])
+    for name, length, width in BRIDGE_LAKES:
+        lb = next((l for l in labels if l.get("n") == name and l.get("k") == "bridge"), None)
+        if not lb:
+            continue
+        bx, bz = lb["x"], lb["z"]
+
+        # 找离桥最近的路，用它的走向当湖的长轴
+        best = None
+        for r in roads:
+            if r.get("k") == "river":
+                continue
+            pts = r["p"]
+            for i in range(len(pts) - 1):
+                ax, az = pts[i]
+                cx, cz = pts[i + 1]
+                dx, dz = cx - ax, cz - az
+                l2 = dx * dx + dz * dz
+                t = 0 if l2 == 0 else max(0, min(1, ((bx - ax) * dx + (bz - az) * dz) / l2))
+                qx, qz = ax + t * dx, az + t * dz
+                dd = math.hypot(bx - qx, bz - qz)
+                if best is None or dd < best[0]:
+                    best = (dd, dx / math.sqrt(l2 or 1), dz / math.sqrt(l2 or 1), r.get("w", 4))
+        if not best:
+            continue
+        _, ux, uz, rw = best
+        # 长轴沿路，短轴垂直于路
+        nx, nz = -uz, ux
+        corridor = rw / 2 + 3.0          # 给道路留的走廊（米）
+
+        for side in (-1, 1):
+            # 两块半椭圆，中间给道路留走廊
+            ocx = bx + nx * side * (width * 0.45)
+            ocz = bz + nz * side * (width * 0.45)
+            poly = []
+            SEG = 24
+            for k in range(SEG):
+                a = (k / SEG) * math.pi * 2
+                du = math.cos(a) * (length * 0.5)
+                dv = math.sin(a) * (width * 0.5) * (1 if side > 0 else 1)
+                px = ocx + ux * du + nx * dv + nx * side * corridor * 0.5
+                pz = ocz + uz * du + nz * dv + nz * side * corridor * 0.5
+                poly.append([round(px, 2), round(pz, 2)])
+            data["water"].append({
+                "p": poly,
+                "k": "water",
+                "manual": name,
+                "cutW": rw + 15,   # 走廊要够宽，桥的标注点离路心还有几米
+            })
+
+
 def main():
     with open(os.path.join(DATA, "wide_osm.json"), encoding="utf-8") as f:
         raw = json.load(f)
@@ -433,6 +494,8 @@ def main():
         "labels": labels,
         "shops": [{"name": s["n"], "color": s["sign"]["c"], "i": s["sign"]["i"]} for s in shops],
     }
+
+    add_bridge_lakes(data)
 
     out = os.path.join(DATA, "campus.json")
     with open(out, "w", encoding="utf-8") as f:

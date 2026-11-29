@@ -35,6 +35,33 @@ function torsoGeometry() {
   return tint(g, new THREE.Color(1, 1, 1));
 }
 
+/**
+ * 一条腿：大腿小腿合成一根胶囊，底端加一只鞋。
+ * 髋关节在世界 0.90m 处，所以腿要一直做到地面（约 -0.87），
+ * 不然行人会悬在半空、只剩两截断腿。
+ */
+function legGeometryWithShoe() {
+  const HI = 0.90;                    // 髋关节高度
+  const legLen = 0.66;                // 胶囊直段
+  const r = 0.062;
+  const half = legLen / 2 + r;        // 胶囊总高的一半
+
+  const leg = new THREE.CapsuleGeometry(r, legLen, 4, 8);
+  leg.translate(0, -half, 0);         // 顶端对齐关节
+  tint(leg, new THREE.Color(1, 1, 1));
+
+  const ankleY = -HI + 0.085;         // 脚踝离地 8.5cm
+  const shoe = new THREE.BoxGeometry(0.10, 0.075, 0.215);
+  shoe.translate(0, ankleY - 0.015, 0.035);
+  tint(shoe, new THREE.Color('#e9e7e1'));
+
+  const sole = new THREE.BoxGeometry(0.105, 0.03, 0.225);
+  sole.translate(0, ankleY - 0.055, 0.038);
+  tint(sole, new THREE.Color('#b9b4a8'));
+
+  return mergeGeometries([leg, shoe, sole]);
+}
+
 function limbGeometry(r, len) {
   const g = new THREE.CapsuleGeometry(r, len, 4, 8);
   return tint(g, new THREE.Color(1, 1, 1));
@@ -65,8 +92,7 @@ export class Crowd {
     const headG = headGeometry();
     const torsoG = torsoGeometry();
     // 胶囊默认中心在原点，往下挪半个长度，让关节在顶部
-    const legG = limbGeometry(0.062, 0.30);
-    legG.translate(0, -0.22, 0);
+    const legG = legGeometryWithShoe();
     const armG = limbGeometry(0.048, 0.34);
     armG.translate(0, -0.25, 0);
 

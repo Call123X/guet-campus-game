@@ -105,6 +105,85 @@ export class Terrain {
   }
 }
 
+/**
+ * 挖湖：水面必须是水平的，但地形是平的甚至略高，直接铺一块水面只会变成"地上有水渍"。
+ * 所以把湖底挖下去，并沿着穿湖的道路抬出一条堤/桥面。
+ */
+export function carveLakes(terrain, waterPolys, roads) {
+  const n = terrain.count, step = terrain.step, half = terrain.half;
+  const d = terrain.data;
+  const segs = [];
+  for (const r of roads) {
+    if (r.k === 'river') continue;
+    for (let i = 1; i < r.p.length; i++) segs.push([r.p[i - 1][0], r.p[i - 1][1], r.p[i][0], r.p[i][1]]);
+  }
+  const segDist = (px, pz, ax, az, bx, bz) => {
+    const dx = bx - ax, dz = bz - az;
+    const l2 = dx * dx + dz * dz;
+    let t = l2 ? ((px - ax) * dx + (pz - az) * dz) / l2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (ax + t * dx), pz - (az + t * dz));
+  };
+  const inPoly = (x, z, pts) => {
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const xi = pts[i][0], zi = pts[i][1], xj = pts[j][0], zj = pts[j][1];
+      if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+    }
+    return inside;
+  };
+
+  for (const w of waterPolys) {
+    const pts = w.p;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [x, z] of pts) {
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+    }
+    // 水位：取这片区域高程的 35% 分位，比平均低一点
+    const hs = [];
+    for (let z = minZ; z <= maxZ; z += step) for (let x = minX; x <= maxX; x += step) {
+      if (inPoly(x, z, pts)) hs.push(terrain.sample(x, z));
+    }
+    if (!hs.length) continue;
+    hs.sort((a, b) => a - b);
+    const level = hs[Math.floor(hs.length * 0.35)] + 0.15;
+    w.level = level;
+
+    const cutHalf = (w.cutW || 0) / 2;
+    const DEPTH = 1.8, DECK = 0.45;
+
+    const ix0 = Math.max(0, Math.floor((minX + half) / step) - 1);
+    const ix1 = Math.min(n - 1, Math.ceil((maxX + half) / step) + 1);
+    const iz0 = Math.max(0, Math.floor((minZ + half) / step) - 1);
+    const iz1 = Math.min(n - 1, Math.ceil((maxZ + half) / step) + 1);
+
+    for (let iz = iz0; iz <= iz1; iz++) {
+      const z = -half + iz * step;
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const x = -half + ix * step;
+        if (!inPoly(x, z, pts)) continue;
+        const i = iz * n + ix;
+        if (cutHalf > 0) {
+          let onRoad = false;
+          for (const s of segs) {
+            if (Math.abs(x - s[0]) > 260 && Math.abs(x - s[2]) > 260) continue;
+            if (segDist(x, z, s[0], s[1], s[2], s[3]) < cutHalf) { onRoad = true; break; }
+          }
+          if (onRoad) {
+            // 穿湖的路抬成桥面
+            d[i] = Math.round(Math.max(d[i], level + DECK));
+            continue;
+          }
+        }
+        d[i] = Math.round(Math.min(d[i], level - DEPTH));
+      }
+    }
+  }
+  terrain.mesh = null;
+  return terrain;
+}
+
 export async function loadTerrain(base = './data/') {
   const meta = await (await fetch(base + 'terrain.json')).json();
   const buf = await (await fetch(base + 'terrain.bin')).arrayBuffer();

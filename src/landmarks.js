@@ -163,7 +163,7 @@ function floodlight(x, z, h = 12) {
 /* 图书馆的实体模型单独维护，顶层由 library.js 按照片线索几何重建。 */
 function libraryGeometry(data) { return buildLibrary(data); }
 
-export function buildLandmarks(scene, data) {
+export function buildLandmarks(scene, data, terrain = null) {
   const group = new THREE.Group();
   group.name = 'landmarks';
 
@@ -231,6 +231,18 @@ export function buildLandmarks(scene, data) {
 
   const library = libraryGeometry(data);
   if (library) group.add(library);
+
+  // 这些地标都是按平面 y=0 摆的，接到真实地形上要各自抬高到脚下地面
+  if (terrain) {
+    group.updateMatrixWorld(true);
+    for (const c of group.children) {
+      const bb = new THREE.Box3().setFromObject(c);
+      if (!isFinite(bb.min.x)) continue;
+      const cx = (bb.min.x + bb.max.x) / 2;
+      const cz = (bb.min.z + bb.max.z) / 2;
+      c.position.y += terrain.sample(cx, cz);
+    }
+  }
   scene.add(group);
   return group;
 }
