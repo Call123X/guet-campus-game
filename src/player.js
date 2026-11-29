@@ -261,9 +261,10 @@ function makeCharacter() {
     const palm = new THREE.Mesh(new RoundedBoxGeometry(0.072, 0.098, 0.036, 1, 0.016), skinMat);
     palm.position.set(0, -0.30, 0.004);
     elbow.add(palm);
+    // 拇指要长在手掌内侧（朝身体中线的方向），之前朝外反了
     const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.038, 3, 8), skinMat);
-    thumb.rotation.z = s * 0.9;
-    thumb.position.set(s * 0.036, -0.272, 0.012);
+    thumb.rotation.z = -s * 0.9;
+    thumb.position.set(-s * 0.038, -0.272, 0.012);
     elbow.add(thumb);
   }
 
