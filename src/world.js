@@ -894,6 +894,7 @@ export function buildWorld(scene, data, tex, terrain) {
   const flowerB = new GeoBuilder();
   const flowerWallB = new GeoBuilder();
   const flowerSpots = [];
+  const grassSpots = [];
   for (const g of data.ground) {
     if (g.k !== 'flowerbed') continue;
     // 花圃不是一块浮起来的路面：底面贴原地形，四周是实体矮墙，内部土面只抬 24cm。
@@ -911,15 +912,19 @@ export function buildWorld(scene, data, tex, terrain) {
         const z = a[1] + uz * d + nz * 0.8;
         const y = (terrain ? terrain.sample(x, z) : 0) + 0.24;
         flowerSpots.push({ x, z, y, rot: Math.atan2(ux, uz), color: flowerSpots.length % 5 });
+        // 花圃里铺低矮草簇，沿花带两侧交错分布
+        grassSpots.push({ x: x + nx * 0.55, z: z + nz * 0.55, y, rot: Math.atan2(ux, uz), color: 0 });
+        grassSpots.push({ x: x - nx * 0.55, z: z - nz * 0.55, y, rot: Math.atan2(ux, uz), color: 0 });
       }
     }
   }
   const flowerGeo = flowerB.build();
   if (flowerGeo) {
     // addDrapedPoly 已经采样地形高度，不能再 drape 一遍，否则整个花圃会漂浮。
-    const flowerMesh = new THREE.Mesh(flowerGeo, matPaver.clone());
-    flowerMesh.name = 'rainbow-flowerbeds-soil';
-    flowerMesh.material.color.set('#7d5a3e');
+    // 花池顶面是草坪，不是悬空的棕色路面；土色只保留在四周矮墙上。
+    const flowerMesh = new THREE.Mesh(flowerGeo, matGrass.clone());
+    flowerMesh.name = 'rainbow-flowerbeds-grass';
+    flowerMesh.material.color.set('#ffffff');
     flowerMesh.receiveShadow = true;
     group.add(flowerMesh);
   }
@@ -933,6 +938,7 @@ export function buildWorld(scene, data, tex, terrain) {
     group.add(flowerWalls);
   }
   if (flowerSpots.length) group.add(makeFlowers(flowerSpots));
+  if (grassSpots.length) group.add(makeFlowerGrass(grassSpots));
 
   const grassGeo = drape(grassB.build(), terrain);
   if (grassGeo) {
@@ -1481,6 +1487,29 @@ export function buildWorld(scene, data, tex, terrain) {
       bikes: bikeSpots.length,
     },
   };
+}
+
+function makeFlowerGrass(spots) {
+  const blade = new THREE.ConeGeometry(0.035, 0.22, 4);
+  blade.translate(0, 0.11, 0);
+  const mat = new THREE.MeshStandardMaterial({ color: 0x3f7b3d, roughness: 0.92 });
+  const mesh = new THREE.InstancedMesh(blade, mat, spots.length);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3();
+  const scale = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < spots.length; i++) {
+    const s = spots[i];
+    p.set(s.x, s.y + 0.24, s.z);
+    q.setFromAxisAngle(up, s.rot + (i % 3) * 0.7);
+    const sc = 0.8 + (i % 4) * 0.12;
+    scale.set(sc, sc, sc);
+    m.compose(p, q, scale);
+    mesh.setMatrixAt(i, m);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.castShadow = true;
+  mesh.name = 'rainbow-flowerbeds-grass-clumps';
+  return mesh;
 }
 
 // 花圃中的小花簇：花茎 + 三片叶子 + 一朵彩色花，InstancedMesh 批量渲染。
