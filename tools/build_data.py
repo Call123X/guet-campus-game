@@ -358,6 +358,49 @@ def add_real_lakes(data):
         data["water"].append(rec)
 
 
+
+def add_rainbow_avenue_flowerbeds(raw, roads, ground):
+    """彩虹大道两侧的连续花圃。OSM 只标了道路，花圃按现场道路走向补齐。"""
+    segs = []
+    for el in raw.get("elements", []):
+        t = el.get("tags") or {}
+        if t.get("name") != "彩虹大道" or t.get("highway") != "residential":
+            continue
+        g = el.get("geometry") or []
+        pts = clean_ring([project(p["lat"], p["lon"]) for p in g])
+        if len(pts) >= 2:
+            segs.append(pts)
+    if not segs:
+        return 0
+
+    added = 0
+    # 路两边各留 2.6m 花圃：道路宽 8m，两侧从路缘外开始。
+    for line in segs:
+        for i in range(1, len(line)):
+            a, b = line[i - 1], line[i]
+            dx, dz = b[0] - a[0], b[1] - a[1]
+            length = math.hypot(dx, dz)
+            if length < 10:
+                continue
+            ux, uz = dx / length, dz / length
+            nx, nz = -uz, ux
+            for side in (-1, 1):
+                off0 = 4.8 * side
+                off1 = 7.6 * side
+                # 端点缩 1.5m，避免花圃盖到路口
+                s0, s1 = 1.5, length - 1.5
+                if s1 <= s0:
+                    continue
+                poly = [
+                    [a[0] + ux * s0 + nx * off0, a[1] + uz * s0 + nz * off0],
+                    [a[0] + ux * s1 + nx * off0, a[1] + uz * s1 + nz * off0],
+                    [a[0] + ux * s1 + nx * off1, a[1] + uz * s1 + nz * off1],
+                    [a[0] + ux * s0 + nx * off1, a[1] + uz * s0 + nz * off1],
+                ]
+                ground.append({"p": [[round(x, 2), round(z, 2)] for x, z in poly], "k": "flowerbed", "name": "彩虹大道花圃"})
+                added += 1
+    return added
+
 def main():
     with open(os.path.join(DATA, "wide_osm.json"), encoding="utf-8") as f:
         raw = json.load(f)
@@ -453,6 +496,7 @@ def main():
 
     shops = build_student_street(raw)
     buildings.extend(shops)
+    flowerbeds = add_rainbow_avenue_flowerbeds(raw, roads, ground)
 
     # 图书馆（OSM 未收录）：按校方示意图补几何与门口
     lib = {

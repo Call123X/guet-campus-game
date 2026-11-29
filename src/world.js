@@ -590,8 +590,8 @@ function buildBoardwalks(data, terrain) {
       b.tri(A, C, D, uv(A), uv(C), uv(D), TOP, [0, 1, 0]);
       b.tri(A, D, B, uv(A), uv(D), uv(B), TOP, [0, 1, 0]);
       // 两侧挡板
-      const T1 = [A[0], y - 0.3, A[1]], T2 = [C[0], y - 0.3, C[1]];
-      const T3 = [B[0], y - 0.3, B[1]], T4 = [D[0], y - 0.3, D[1]];
+      const T1 = [A[0], y - 0.3, A[2]], T2 = [C[0], y - 0.3, C[2]];
+      const T3 = [B[0], y - 0.3, B[2]], T4 = [D[0], y - 0.3, D[2]];
       b.tri(A, C, T2, uv(A), uv(C), uv(T2), SIDE, [nx, 0, nz]);
       b.tri(A, T2, T1, uv(A), uv(T2), uv(T1), SIDE, [nx, 0, nz]);
       b.tri(B, T4, D, uv(B), uv(T4), uv(D), SIDE, [-nx, 0, -nz]);
@@ -807,6 +807,38 @@ export function buildWorld(scene, data, tex, terrain) {
     if (terrain) continue;
     addFlatPoly(grassB, g.p, 0.09, new THREE.Color(g.k === 'green' ? '#e8efd8' : '#cfe0b4'), 1);
   }
+  // 彩虹大道两侧的花圃：数据生成器输出连续的 flowerbed 多边形。
+  // 花圃底座贴地，花带用 instanced 低模花簇表现，沿长边成排种植。
+  const flowerB = new GeoBuilder();
+  const flowerSpots = [];
+  for (const g of data.ground) {
+    if (g.k !== 'flowerbed') continue;
+    addDrapedPoly(flowerB, g.p, 0.12, new THREE.Color('#8a6b4a'), 1 / 2.5, terrain, 4.5);
+    for (let i = 0; i < g.p.length; i++) {
+      const a = g.p[i], bb = g.p[(i + 1) % g.p.length];
+      const dx = bb[0] - a[0], dz = bb[1] - a[1];
+      const L = Math.hypot(dx, dz);
+      if (L < 8) continue;
+      const ux = dx / L, uz = dz / L;
+      const nx = -uz, nz = ux;
+      for (let d = 2.5; d < L - 1; d += 3.6) {
+        const x = a[0] + ux * d + nx * 0.8;
+        const z = a[1] + uz * d + nz * 0.8;
+        const y = terrain ? terrain.sample(x, z) : 0;
+        flowerSpots.push({ x, z, y, rot: Math.atan2(ux, uz), color: flowerSpots.length % 5 });
+      }
+    }
+  }
+  const flowerGeo = flowerB.build();
+  if (flowerGeo) {
+    const flowerMesh = new THREE.Mesh(drape(flowerGeo, terrain), matPaver.clone());
+    flowerMesh.name = 'rainbow-flowerbeds';
+    flowerMesh.material.color.set('#7d5a3e');
+    flowerMesh.receiveShadow = true;
+    group.add(flowerMesh);
+  }
+  if (flowerSpots.length) group.add(makeFlowers(flowerSpots));
+
   const grassGeo = drape(grassB.build(), terrain);
   if (grassGeo) {
     const grassMesh = new THREE.Mesh(grassGeo, matGrass);
@@ -1354,6 +1386,46 @@ export function buildWorld(scene, data, tex, terrain) {
       bikes: bikeSpots.length,
     },
   };
+}
+
+// 花圃中的小花簇：花茎 + 三片叶子 + 一朵彩色花，InstancedMesh 批量渲染。
+function makeFlowers(spots) {
+  const stem = new THREE.CylinderGeometry(0.012, 0.018, 0.32, 5);
+  stem.translate(0, 0.16, 0);
+  const petal = new THREE.SphereGeometry(0.055, 6, 5);
+  petal.scale(1, 0.65, 1);
+  petal.translate(0, 0.38, 0);
+  const stemMat = new THREE.MeshStandardMaterial({ color: 0x3c713d, roughness: 0.9 });
+  const petalMat = new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.78, metalness: 0,
+  });
+  const stems = new THREE.InstancedMesh(stem, stemMat, spots.length);
+  const petals = new THREE.InstancedMesh(petal, petalMat, spots.length);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3();
+  const scale = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  const palette = [0xf04b5f, 0xffc83d, 0xa65ce6, 0xff7a2f, 0xf6f0e8];
+  const c = new THREE.Color();
+  for (let i = 0; i < spots.length; i++) {
+    const s = spots[i];
+    const sc = 0.75 + (i % 5) * 0.08;
+    p.set(s.x, s.y + 0.12, s.z);
+    q.setFromAxisAngle(up, s.rot);
+    scale.set(sc, sc, sc);
+    m.compose(p, q, scale);
+    stems.setMatrixAt(i, m);
+    petals.setMatrixAt(i, m);
+    c.setHex(palette[s.color % palette.length]);
+    petals.setColorAt(i, c);
+  }
+  stems.instanceMatrix.needsUpdate = true;
+  petals.instanceMatrix.needsUpdate = true;
+  if (petals.instanceColor) petals.instanceColor.needsUpdate = true;
+  stems.castShadow = true; petals.castShadow = true; petals.receiveShadow = true;
+  const g = new THREE.Group();
+  g.name = 'rainbow-flowerbeds-flowers';
+  g.add(stems, petals);
+  return g;
 }
 
 /* ---------------------------------------------------------- 树 */
