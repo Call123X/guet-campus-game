@@ -384,6 +384,31 @@
   </div>
 </div>
 
+<script>
+// 模块加载失败时页面会一直停在"正在加载"——把错误显出来，别让人干等
+(function () {
+  const show = (msg) => {
+    const t = document.getElementById('loadTxt');
+    if (t) t.innerHTML = msg;
+    const sp = document.querySelector('.spinner');
+    if (sp) sp.style.display = 'none';
+  };
+  window.addEventListener('error', (e) => {
+    if (window.__game) return;
+    const m = (e && (e.message || (e.target && e.target.src))) || '脚本加载失败';
+    show('加载失败：' + m + '<br><span style="color:#ffb27a">按 Cmd + Shift + R 强制刷新试试</span>');
+  }, true);
+  window.addEventListener('unhandledrejection', (e) => {
+    if (window.__game) return;
+    show('加载失败：' + ((e.reason && e.reason.message) || e.reason || '未知错误'));
+  });
+  setTimeout(() => {
+    if (window.__game) return;
+    show('加载超时（25 秒）<br><span style="color:#ffb27a">多半是浏览器缓存了旧文件，按 Cmd + Shift + R 强制刷新</span>');
+  }, 25000);
+})();
+</script>
+
 <script type="importmap">
 { "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }
 </script>

@@ -74,7 +74,9 @@ export class Crowd {
     this.count = count;
     this.paths = [];
     for (const r of roads) {
-      if (!['footway', 'pedestrian', 'path', 'residential', 'unclassified', 'cycleway'].includes(r.k)) continue;
+      // 行人只走真正的人行系统：不再沿机动车道中心线走，避免穿出马路边界。
+      // service/ residential/unclassified 是车行道，不作为人行路径。
+      if (!['footway', 'pedestrian', 'path', 'cycleway', 'steps'].includes(r.k)) continue;
       if (r.p.length < 3) continue;
       let len = 0;
       const cum = [0];
@@ -86,6 +88,13 @@ export class Crowd {
       // 只在校园范围内活动，别把人撒到几十公里外的省道上
       const mid = r.p[Math.floor(r.p.length / 2)];
       if (Math.abs(mid[0]) > 1000 || Math.abs(mid[1]) > 1100) continue;
+      // 路段如果和机动车道中心线重叠太多，直接不用；只保留真正的人行道/广场线。
+      const samples = r.p.filter((_, j) => j % Math.max(1, Math.floor(r.p.length / 5)) === 0);
+      const nearCar = samples.some(([x, z]) => roads.some(car =>
+        ['residential', 'unclassified', 'service', 'tertiary', 'secondary'].includes(car.k) &&
+        car.p.some(q => Math.hypot(q[0] - x, q[1] - z) < 3.0)
+      ));
+      if (nearCar && r.k !== 'pedestrian') continue;
       this.paths.push({ p: r.p, cum, len });
     }
 
@@ -185,6 +194,7 @@ export class Crowd {
       }
 
       const p = this.sample(ag.path, ag.s);
+      // 道路几何点是中心线；把人放到步道的侧带内，避免站到机动车道上
       const targetYaw = Math.atan2(p.dx * ag.dir, p.dz * ag.dir);
       let d = targetYaw - ag.yaw;
       while (d > Math.PI) d -= Math.PI * 2;

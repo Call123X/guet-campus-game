@@ -553,6 +553,80 @@ export function buildMountains() {
   return mesh;
 }
 
+/* -------------------------------------------------- 木栈道 */
+/** 湖上的木栈道：木板面 + 栏杆立柱，高出水面 1.1m */
+function buildBoardwalks(data, terrain) {
+  const g = new THREE.Group();
+  g.name = 'boardwalk';
+  const decks = [];
+  const wood = new THREE.MeshStandardMaterial({ color: 0xb98f5f, roughness: 0.85, metalness: 0 });
+  const rail = new THREE.MeshStandardMaterial({ color: 0x8a6a45, roughness: 0.9, metalness: 0 });
+
+  const TOP = new THREE.Color('#c19a6b');
+  const SIDE = new THREE.Color('#8f6b45');
+  const W = 2.8;
+  const half = W / 2;
+
+  for (const w of data.water) {
+    if (!w.deck || w.level === undefined) continue;
+    const pts = resample(w.deck, 2.2);
+    if (pts.length < 2) continue;
+    const y = w.level + 1.1;
+    const b = new GeoBuilder();
+
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], c = pts[i];
+      const dx = c[0] - a[0], dz = c[1] - a[1];
+      const L = Math.hypot(dx, dz) || 1;
+      const nx = -dz / L, nz = dx / L;
+
+      const A = [a[0] + nx * half, y, a[1] + nz * half];
+      const B = [a[0] - nx * half, y, a[1] - nz * half];
+      const C = [c[0] + nx * half, y, c[1] + nz * half];
+      const D = [c[0] - nx * half, y, c[1] - nz * half];
+      const uv = (q) => [q[0] * 0.5, q[2] * 0.5];
+
+      // 桥面（朝上）
+      b.tri(A, C, D, uv(A), uv(C), uv(D), TOP, [0, 1, 0]);
+      b.tri(A, D, B, uv(A), uv(D), uv(B), TOP, [0, 1, 0]);
+      // 两侧挡板
+      const T1 = [A[0], y - 0.3, A[1]], T2 = [C[0], y - 0.3, C[1]];
+      const T3 = [B[0], y - 0.3, B[1]], T4 = [D[0], y - 0.3, D[1]];
+      b.tri(A, C, T2, uv(A), uv(C), uv(T2), SIDE, [nx, 0, nz]);
+      b.tri(A, T2, T1, uv(A), uv(T2), uv(T1), SIDE, [nx, 0, nz]);
+      b.tri(B, T4, D, uv(B), uv(T4), uv(D), SIDE, [-nx, 0, -nz]);
+      b.tri(B, T3, T4, uv(B), uv(T3), uv(T4), SIDE, [-nx, 0, -nz]);
+    }
+
+    const mesh = new THREE.Mesh(b.build(), wood);
+    if (mesh.geometry) {
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      g.add(mesh);
+    }
+
+    // 栏杆立柱
+    const railGroup = new THREE.Group();
+    const postG = new THREE.BoxGeometry(0.1, 1.05, 0.1);
+    const posts = resample(w.deck, 3);
+    for (let i = 0; i < posts.length; i++) {
+      const a = posts[Math.max(0, i - 1)], c = posts[Math.min(posts.length - 1, i + 1)];
+      const dx = c[0] - a[0], dz = c[1] - a[1];
+      const L = Math.hypot(dx, dz) || 1;
+      const nx = -dz / L, nz = dx / L;
+      for (const side of [-1, 1]) {
+        const m = new THREE.Mesh(postG, rail);
+        m.position.set(posts[i][0] + nx * half * side, y + 0.52, posts[i][1] + nz * half * side);
+        railGroup.add(m);
+      }
+    }
+    g.add(railGroup);
+
+    decks.push({ p: w.deck, w: W, y: y + 0.02 });
+  }
+  return { group: g, decks };
+}
+
 /* -------------------------------------------------- 贴到地形上 */
 /**
  * 把多边形切成小三角形再贴地。
@@ -839,17 +913,8 @@ export function buildWorld(scene, data, tex, terrain) {
     return Math.hypot(px - qx, pz - qz);
   };
   for (const w of data.water) {
-    let skip = null;
-    if (w.cutW) {
-      const half = w.cutW / 2;
-      skip = (x, z) => {
-        for (const s2 of roadSegs) {
-          if (Math.abs(x - s2[0]) > 400 && Math.abs(x - s2[2]) > 400) continue;
-          if (segDist2(x, z, s2[0], s2[1], s2[2], s2[3]) < half) return true;
-        }
-        return false;
-      };
-    }
+    // 不再沿路挖走廊：桥面是靠地形抬高出来的，水面应该是完整的一片
+    const skip = null;
     // 水位由 carveLakes 算好并写在 w.level 上：地形已经按这个水位挖成盆地
     let level = 0.1;
     if (w.level !== undefined) level = w.level;
@@ -861,6 +926,9 @@ export function buildWorld(scene, data, tex, terrain) {
     }
     addDrapedPoly(waterPoly, w.p, 0.10, new THREE.Color('#ffffff'), 1 / 8, terrain, 9, skip, level);
   }
+  const bw = buildBoardwalks(data, terrain);
+  if (bw.group.children.length) group.add(bw.group);
+
   const waterMesh = new THREE.Mesh(waterPoly.build(), matWater);
   waterMesh.name = 'water';
   group.add(waterMesh);
@@ -1096,7 +1164,32 @@ export function buildWorld(scene, data, tex, terrain) {
   }
   const isBlocked = (x, z) =>
     near.some(c => x > c.minX - 1 && x < c.maxX + 1 && z > c.minZ - 1 && z < c.maxZ + 1 && pointInPoly(x, z, c.p));
-  const treeOK = (x, z) => !isBlocked(x, z) && !onRoad(x, z, 3.0);
+  // 水面（含湖、河）上不能有树
+  const inWaterArea = (x, z) => {
+    for (const w of data.water) {
+      if (w.k === 'island') continue;
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const [px, pz] of w.p) {
+        if (px < minX) minX = px; if (px > maxX) maxX = px;
+        if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
+      }
+      if (x < minX - 2 || x > maxX + 2 || z < minZ - 2 || z > maxZ + 2) continue;
+      if (pointInPoly(x, z, w.p)) return true;
+    }
+    for (const r of data.roads) {
+      if (r.k !== 'river') continue;
+      for (let i = 1; i < r.p.length; i++) {
+        const [ax, az] = r.p[i - 1], [bx, bz] = r.p[i];
+        const dx = bx - ax, dz = bz - az;
+        const l2 = dx * dx + dz * dz;
+        let t = l2 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0;
+        t = Math.max(0, Math.min(1, t));
+        if (Math.hypot(x - (ax + t * dx), z - (az + t * dz)) < r.w / 2 + 2) return true;
+      }
+    }
+    return false;
+  };
+  const treeOK = (x, z) => !isBlocked(x, z) && !onRoad(x, z, 3.0) && !inWaterArea(x, z);
   for (const r of data.roads) {
     if (['residential', 'unclassified', 'service', 'track'].includes(r.k)) {
       // 校外的村道/机耕道，稀稀拉拉种一些
@@ -1238,7 +1331,7 @@ export function buildWorld(scene, data, tex, terrain) {
       minX = Math.min(minX, x); maxX = Math.max(maxX, x);
       minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
     }
-    return { p: w.p, minX, maxX, minZ, maxZ, cutW: w.cutW || 0 };
+    return { p: w.p, minX, maxX, minZ, maxZ, level: w.level, holes: w.holes || null };
   });
   const rivers = data.roads.filter(r => r.k === 'river').map(r => ({ p: r.p, w: r.w }));
 
@@ -1246,6 +1339,7 @@ export function buildWorld(scene, data, tex, terrain) {
     group,
     colliders,
     waterAreas,
+    decks: bw.decks,
     rivers,
     walls: wallsA,
     wallMats: [matWallA, matWallB, matSign],

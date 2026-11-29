@@ -28,6 +28,7 @@ function pointInPoly(x, z, pts) {
 export class Heights {
   constructor(data, terrain = null) {
     this.terrain = terrain;
+    this.decks = [];        // 湖上木栈道，走上去要抬高
     this.grid = new Map();
     this.roads = [];      // {p, w, walk, kind}
     this.steps = [];      // {p, w}
@@ -123,7 +124,17 @@ export class Heights {
         if (rec.walk) break;                    // 只取最近的一段就够
       }
     }
-    return base + h;
+    let out = base + h;
+    // 木栈道：在桥面范围内直接取桥面高度
+    for (const d of this.decks) {
+      let near = false;
+      for (let i = 1; i < d.p.length; i++) {
+        const a = d.p[i - 1], b2 = d.p[i];
+        if (segDist(x, z, a[0], a[1], b2[0], b2[1]).d < d.w / 2 + 0.4) { near = true; break; }
+      }
+      if (near && d.y > out) out = d.y;
+    }
+    return out;
   }
 
   _stepHeight(rec, x, z, i, a, b) {

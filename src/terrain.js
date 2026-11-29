@@ -112,11 +112,19 @@ export class Terrain {
 export function carveLakes(terrain, waterPolys, roads) {
   const n = terrain.count, step = terrain.step, half = terrain.half;
   const d = terrain.data;
-  const segs = [];
+  // 只有桥所在的那条路当桥面；不能把所有路都抬一遍，否则湖面会被切成沿路的水沟
+  const allSegs = [];
   for (const r of roads) {
     if (r.k === 'river') continue;
-    for (let i = 1; i < r.p.length; i++) segs.push([r.p[i - 1][0], r.p[i - 1][1], r.p[i][0], r.p[i][1]]);
+    for (let i = 1; i < r.p.length; i++) allSegs.push([r.p[i - 1][0], r.p[i - 1][1], r.p[i][0], r.p[i][1]]);
   }
+  const segsOf = (poly) => {
+    const out = [];
+    for (let i = 1; i < poly.length; i++) {
+      out.push([poly[i - 1][0], poly[i - 1][1], poly[i][0], poly[i][1]]);
+    }
+    return out;
+  };
   const segDist = (px, pz, ax, az, bx, bz) => {
     const dx = bx - ax, dz = bz - az;
     const l2 = dx * dx + dz * dz;
@@ -133,7 +141,10 @@ export function carveLakes(terrain, waterPolys, roads) {
     return inside;
   };
 
+  const levels = new Map();
+
   for (const w of waterPolys) {
+    if (w.k === 'island') continue;
     const pts = w.p;
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (const [x, z] of pts) {
@@ -149,9 +160,12 @@ export function carveLakes(terrain, waterPolys, roads) {
     hs.sort((a, b) => a - b);
     const level = hs[Math.floor(hs.length * 0.35)] + 0.15;
     w.level = level;
+    if (w.manual) levels.set(w.manual, level);
 
-    const cutHalf = (w.cutW || 0) / 2;
-    const DEPTH = 1.8, DECK = 0.45;
+    const deckSegs = w.deck ? segsOf(w.deck) : [];
+    // 网格 15m 一格，格子中心可能离栈道十几米，所以走廊要放宽到半个格子的对角线
+    const cutHalf = Math.max((w.deckW || 0), 8) / 2 + 11;
+    const DEPTH = 1.8, DECK = 1.25;   // 桥面要明显高出水面
 
     const ix0 = Math.max(0, Math.floor((minX + half) / step) - 1);
     const ix1 = Math.min(n - 1, Math.ceil((maxX + half) / step) + 1);
@@ -163,29 +177,51 @@ export function carveLakes(terrain, waterPolys, roads) {
       for (let ix = ix0; ix <= ix1; ix++) {
         const x = -half + ix * step;
         if (!inPoly(x, z, pts)) continue;
+        let inHole = false;
+        if (w.holes) {
+          for (const h of w.holes) if (inPoly(x, z, h)) { inHole = true; break; }
+        }
         const i = iz * n + ix;
-        if (cutHalf > 0) {
-          let onRoad = false;
-          for (const s of segs) {
-            if (Math.abs(x - s[0]) > 260 && Math.abs(x - s[2]) > 260) continue;
-            if (segDist(x, z, s[0], s[1], s[2], s[3]) < cutHalf) { onRoad = true; break; }
-          }
-          if (onRoad) {
-            // 穿湖的路抬成桥面
-            d[i] = Math.round(Math.max(d[i], level + DECK));
-            continue;
-          }
+        if (inHole) {                       // 湖心岛：抬到水面之上
+          d[i] = Math.round(Math.max(d[i], level + 0.6));
+          continue;
         }
         d[i] = Math.round(Math.min(d[i], level - DEPTH));
       }
     }
   }
+  // 湖心小岛：把地形抬到水面之上
+  for (const w of waterPolys) {
+    if (w.k !== 'island') continue;
+    const level = levels.get(w.manual) ?? 0;
+    const pts = w.p;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [x, z] of pts) {
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+    }
+    const ix0 = Math.max(0, Math.floor((minX + half) / step) - 1);
+    const ix1 = Math.min(n - 1, Math.ceil((maxX + half) / step) + 1);
+    const iz0 = Math.max(0, Math.floor((minZ + half) / step) - 1);
+    const iz1 = Math.min(n - 1, Math.ceil((maxZ + half) / step) + 1);
+    for (let iz = iz0; iz <= iz1; iz++) {
+      const z = -half + iz * step;
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const x = -half + ix * step;
+        if (!inPoly(x, z, pts)) continue;
+        const i = iz * n + ix;
+        d[i] = Math.round(Math.max(d[i], level + 0.5));
+      }
+    }
+  }
+
   terrain.mesh = null;
   return terrain;
 }
 
 export async function loadTerrain(base = './data/') {
-  const meta = await (await fetch(base + 'terrain.json')).json();
-  const buf = await (await fetch(base + 'terrain.bin')).arrayBuffer();
+  const v = '?v=' + Date.now();
+  const meta = await (await fetch(base + 'terrain.json' + v)).json();
+  const buf = await (await fetch(base + 'terrain.bin' + v)).arrayBuffer();
   return new Terrain(meta, buf);
 }

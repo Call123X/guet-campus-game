@@ -600,6 +600,17 @@ export class Player {
     this.avatar.update(state, dt, k);
   }
 
+  // 程序化小人的动画关节会改变最低点；最后再做一次鞋底离地校正，避免穿进坡面/路沿。
+  correctProceduralFeet() {
+    if (this.riding || this.swimming || this.sitting || !this.onGround) return;
+    const floor = this.groundY ?? this.pos.y;
+    this.mesh.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(this.mesh);
+    const lift = floor + 0.012 - box.min.y;
+    // 只向上托，避免正在抬脚时把整个人往下吸进地面。
+    if (lift > 0.001) this.mesh.position.y += Math.min(0.12, lift);
+  }
+
   animateWake(dt) {
     const w = this.wake;
     if (!w) return;
@@ -766,6 +777,7 @@ export class Player {
       const b = soles[1].getWorldPosition(_v2).y;
       hips.position.y -= (Math.min(a, b) - this.pos.y) - 0.026;
     }
+    this.correctProceduralFeet();
   }
 }
 

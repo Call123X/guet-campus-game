@@ -178,11 +178,28 @@ function inCorridor(x, z, half) {
   return false;
 }
 
-function isInWater(x, z) {
+// 人在水里应该浮在水面上，而不是沉到湖底
+function waterLevelAt(x, z) {
   for (const a of world.waterAreas) {
     if (x < a.minX || x > a.maxX || z < a.minZ || z > a.maxZ) continue;
-    if (a.cutW && inCorridor(x, z, a.cutW / 2)) continue;
-    if (pointInPoly(x, z, a.p)) return true;
+    if (pointInPoly(x, z, a.p)) return a.level !== undefined ? a.level : 0.1;
+  }
+  return 0.1;
+}
+
+// y 传了就按高度判断：站在桥面上（比水位高）不算落水
+function isInWater(x, z, y) {
+  for (const a of world.waterAreas) {
+    if (x < a.minX || x > a.maxX || z < a.minZ || z > a.maxZ) continue;
+    if (pointInPoly(x, z, a.p)) {
+      let inIsland = false;
+      if (a.holes) {
+        for (const h of a.holes) if (pointInPoly(x, z, h)) { inIsland = true; break; }
+      }
+      if (inIsland) continue;
+      if (y !== undefined && a.level !== undefined && y > a.level + 0.25) continue;
+      return true;
+    }
   }
   for (const r of world.rivers) {
     const half = r.w / 2;
@@ -622,7 +639,7 @@ const clock = new THREE.Clock();
 async function boot() {
   const txt = document.getElementById('loadTxt');
   const t0 = performance.now();
-  const res = await fetch('./data/campus.json');
+  const res = await fetch('./data/campus.json?v=' + Date.now());   // 防止浏览器拿旧的校园数据
   if (!res.ok) throw new Error('数据加载失败 HTTP ' + res.status);
   data = await res.json();
   txt.textContent = '正在加载贴图…';
@@ -641,6 +658,7 @@ async function boot() {
   world = buildWorld(scene, data, tex, terrain);
   grid = new CollisionGrid(world.colliders);
   const heights = new Heights(data, terrain);
+  heights.decks = world.decks || [];
 
   // 出生点：有存档就回到上次的位置；没有就放在中央食堂前的路口
   const fallback = findSpawn(95.3, -480.8);
@@ -1313,7 +1331,7 @@ function animate() {
         }
 
         // 落水：先从车上摔下来，再慢慢掉血；保安会来捞
-        const inWater = !player.creative && player.pos.y < 0.6 && isInWater(player.pos.x, player.pos.z);
+        const inWater = !player.creative && player.pos.y < 0.6 && isInWater(player.pos.x, player.pos.z, player.pos.y);
         if (inWater) {
           if (player.riding) {
             forceDismount();
@@ -1328,6 +1346,12 @@ function animate() {
           waterTime = 0;
         }
         player.swimming = swimming;
+        if (swimming && !player.creative) {
+          // 浮在水面
+          const lvl = waterLevelAt(player.pos.x, player.pos.z);
+          player.pos.y += (lvl - player.pos.y) * Math.min(1, 10 * dt);
+          player.vel.y = 0;
+        }
         if (!swimming && health < 100 && performance.now() - lastHurt > 5000) {
           health = Math.min(100, health + 7 * dt);
         }
