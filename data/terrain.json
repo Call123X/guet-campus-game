@@ -1,0 +1,1 @@
+{"source": "AWS Terrain Tiles (Mapzen terrarium) z=15", "note": "高度为 SRTM/3DEP 合成，精度约 30m；已做轻度平滑并减去参考高程", "step": 15.0, "half": 2400.0, "count": 321, "ref_elevation": 178.3, "min": -26, "max": 604}

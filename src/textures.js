@@ -1,0 +1,158 @@
+// 贴图加载与合成
+// 素材来源：Poly Haven（CC0，可商用免署名）
+//   Grass008(ambientCG) / asphalt_02 / concrete_tiles_02 / grey_plaster_02 / concrete_wall_001 / gravel_floor_02
+import * as THREE from 'three';
+
+const BASE = './assets/tex/';
+
+let _aniso = 4;
+
+function load(loader, file, srgb) {
+  return new Promise((res, rej) => {
+    loader.load(BASE + file, t => {
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      t.anisotropy = _aniso;
+      res(t);
+    }, undefined, err => rej(new Error('贴图加载失败: ' + file)));
+  });
+}
+
+// 把图片按 cover 方式铺满画布
+function drawCover(g, img, S) {
+  const iw = img.width, ih = img.height;
+  const s = Math.max(S / iw, S / ih);
+  const w = iw * s, h = ih * s;
+  g.drawImage(img, (S - w) / 2, (S - h) / 2, w, h);
+}
+
+/**
+ * 用真实墙面照片 + 程序化窗户合成一张"一层楼×3.6m"的立面贴图。
+ * UV 约定：u = 沿墙累计长度 / 3.6，v = 楼层数，所以一格 = 一扇窗。
+ */
+function facade(wallTex, opt) {
+  const S = 512;
+  const day = document.createElement('canvas');
+  day.width = day.height = S;
+  const g = day.getContext('2d');
+  drawCover(g, wallTex.image, S);
+
+  // 调色：让不同楼种有点区别
+  g.globalAlpha = opt.tintAlpha;
+  g.fillStyle = opt.tint;
+  g.fillRect(0, 0, S, S);
+  g.globalAlpha = 1;
+
+  // 楼层分隔线（楼板）
+  g.fillStyle = 'rgba(0,0,0,0.10)';
+  g.fillRect(0, S - 10, S, 10);
+  g.fillStyle = 'rgba(255,255,255,0.06)';
+  g.fillRect(0, S - 12, S, 2);
+
+  const wx = S * opt.wx0, ww = S * (opt.wx1 - opt.wx0);
+  const wy = S * opt.wy0, wh = S * (opt.wy1 - opt.wy0);
+  const frame = Math.max(4, S * 0.012);
+
+  // 窗框（水泥/铝合金）
+  g.fillStyle = opt.frame;
+  g.fillRect(wx - frame, wy - frame, ww + frame * 2, wh + frame * 2);
+
+  // 玻璃：上亮下暗，模拟反射天空
+  const glass = g.createLinearGradient(0, wy, 0, wy + wh);
+  glass.addColorStop(0, '#dbe9f4');
+  glass.addColorStop(0.35, '#a9c2d4');
+  glass.addColorStop(0.62, '#7e97ab');
+  glass.addColorStop(1, '#6a8194');
+  g.fillStyle = glass;
+  g.fillRect(wx, wy, ww, wh);
+
+  // 斜向高光
+  g.save();
+  g.beginPath();
+  g.rect(wx, wy, ww, wh);
+  g.clip();
+  const hi = g.createLinearGradient(wx, wy + wh, wx + ww, wy);
+  hi.addColorStop(0, 'rgba(255,255,255,0)');
+  hi.addColorStop(0.45, 'rgba(255,255,255,0.30)');
+  hi.addColorStop(0.55, 'rgba(255,255,255,0.10)');
+  hi.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = hi;
+  g.fillRect(wx, wy, ww, wh);
+
+  // 窗内深色的一小块（室内）
+  g.fillStyle = 'rgba(20,28,36,0.35)';
+  g.fillRect(wx, wy + wh * 0.62, ww, wh * 0.38);
+  g.restore();
+
+  // 中挺 + 横挺
+  g.fillStyle = opt.mullion;
+  g.fillRect(wx + ww / 2 - 1.5, wy, 3, wh);
+  if (opt.transom) g.fillRect(wx, wy + wh * 0.28, ww, 2.5);
+
+  // 窗台 + 上沿阴影
+  g.fillStyle = 'rgba(0,0,0,0.22)';
+  g.fillRect(wx - frame, wy + wh + frame - 3, ww + frame * 2, 4);
+  g.fillStyle = 'rgba(0,0,0,0.12)';
+  g.fillRect(wx - frame, wy - frame - 3, ww + frame * 2, 3);
+
+  // 侧墙阴影，让窗洞看起来是凹进去的
+  g.fillStyle = 'rgba(0,0,0,0.16)';
+  g.fillRect(wx, wy, 4, wh);
+  g.fillStyle = 'rgba(255,255,255,0.10)';
+  g.fillRect(wx + ww - 4, wy, 4, wh);
+
+  const dayTex = new THREE.CanvasTexture(day);
+  dayTex.colorSpace = THREE.SRGBColorSpace;
+  dayTex.wrapS = dayTex.wrapT = THREE.MirroredRepeatWrapping;
+  dayTex.anisotropy = _aniso;
+
+  // 夜间发光贴图：只有窗户亮
+  const night = document.createElement('canvas');
+  night.width = night.height = S;
+  const n = night.getContext('2d');
+  n.fillStyle = '#000000';
+  n.fillRect(0, 0, S, S);
+  const warm = n.createLinearGradient(0, wy, 0, wy + wh);
+  warm.addColorStop(0, '#ffe3b0');
+  warm.addColorStop(1, '#ffb265');
+  n.fillStyle = warm;
+  n.fillRect(wx, wy, ww, wh);
+  n.fillStyle = 'rgba(0,0,0,0.45)';
+  n.fillRect(wx + ww / 2 - 1.5, wy, 3, wh);
+  if (opt.transom) n.fillRect(wx, wy + wh * 0.28, ww, 2.5);
+  const nightTex = new THREE.CanvasTexture(night);
+  nightTex.colorSpace = THREE.SRGBColorSpace;
+  nightTex.wrapS = nightTex.wrapT = THREE.MirroredRepeatWrapping;
+
+  return { day: dayTex, night: nightTex };
+}
+
+export async function loadTextures(renderer) {
+  _aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const L = new THREE.TextureLoader();
+  L.setCrossOrigin('anonymous');
+
+  const [grass, grassN, asphalt, asphaltN, paver, paverN, plaster, wallC, roof] = await Promise.all([
+    load(L, 'grass-diff.jpg', true),
+    load(L, 'grass-nor.jpg', false),
+    load(L, 'asphalt_02-diff.jpg', true),
+    load(L, 'asphalt_02-nor.jpg', false),
+    load(L, 'concrete_tiles_02-diff.jpg', true),
+    load(L, 'concrete_tiles_02-nor.jpg', false),
+    load(L, 'grey_plaster_02-diff.jpg', true),
+    load(L, 'concrete_wall_001-diff.jpg', true),
+    load(L, 'gravel_floor_02-diff.jpg', true),
+  ]);
+
+  // 两种立面：公共教学类（灰泥、大窗、有横挺）/ 宿舍类（浅色涂料、窄窗）
+  const facadeA = facade(plaster, {
+    tint: '#cfd6da', tintAlpha: 0.18, frame: '#b9b5ab', mullion: '#8d8a82', transom: true,
+    wx0: 0.18, wx1: 0.82, wy0: 0.24, wy1: 0.74,
+  });
+  const facadeB = facade(wallC, {
+    tint: '#e6d3b4', tintAlpha: 0.28, frame: '#c8c2b4', mullion: '#9a948a', transom: false,
+    wx0: 0.26, wx1: 0.74, wy0: 0.26, wy1: 0.72,
+  });
+
+  return { grass, grassN, asphalt, asphaltN, paver, paverN, roof, facadeA, facadeB };
+}
