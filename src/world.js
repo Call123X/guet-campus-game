@@ -625,9 +625,10 @@ function buildBoardwalks(data, terrain) {
       const A = [L0[0], y, L0[1]], B = [R0[0], y, R0[1]];
       const C = [L1[0], y, L1[1]], D = [R1[0], y, R1[1]];
       const v0 = dist / 0.42, v1 = (dist + segLen) / 0.42;
-      // 朝向同道路：a→d→c→b 正面朝上
-      db.tri(A, D, C, [0.5, v0], [0.5, v1], [0.5, v1], WHITE, [0, 1, 0]);
-      db.tri(A, C, B, [0.5, v0], [0.5, v1], [0.5, v0], WHITE, [0, 1, 0]);
+      // 与道路 addRibbon 完全一致的绕向：a=L0 在左，bb=R0 在右，d=L1,c=R1
+      // 道路用 tri(a,d,c) + tri(a,c,bb)，即 (L0,L1,R1) + (L0,R1,R0)，正面朝上
+      db.tri(A, C, D, [0.5, v0], [0.5, v1], [0.5, v1], WHITE, [0, 1, 0]);   // L0,L1,R1
+      db.tri(A, D, B, [0.5, v0], [0.5, v1], [0.5, v0], WHITE, [0, 1, 0]);   // L0,R1,R0
       // 侧裙板：沿左右边线的竖向条带
       const SK = 0.28;
       const side = (P0, P1, sgn) => {
@@ -893,6 +894,7 @@ export function buildWorld(scene, data, tex, terrain) {
   }
   // 彩虹大道两侧的花圃：数据生成器输出连续的 flowerbed 多边形。
   // 花圃底座贴地，花带用 instanced 低模花簇表现，沿长边成排种植。
+  const FLOWERBED_H = 0.62;
   const flowerB = new GeoBuilder();
   const flowerWallB = new GeoBuilder();
   const flowerSpots = [];
@@ -901,9 +903,8 @@ export function buildWorld(scene, data, tex, terrain) {
     if (g.k !== 'flowerbed') continue;
     // 花圃不是一块浮起来的路面：底面贴原地形，四周是实体矮墙，内部土面只抬 24cm。
     // 立体花池：墙高 0.62m，顶部草坪抬高 0.62m；宽度由数据生成器控制在 1.35m。
-    const BED_H = 0.62;
-    addFlowerbedWalls(flowerWallB, g.p, 0, BED_H, new THREE.Color('#6e5138'));
-    addDrapedPoly(flowerB, g.p, BED_H, new THREE.Color('#ffffff'), 1 / 2.5, terrain, 4.5);
+    addFlowerbedWalls(flowerWallB, g.p, 0, FLOWERBED_H, new THREE.Color('#6e5138'));
+    addDrapedPoly(flowerB, g.p, FLOWERBED_H, new THREE.Color('#ffffff'), 1 / 2.5, terrain, 4.5);
     for (let i = 0; i < g.p.length; i++) {
       const a = g.p[i], bb = g.p[(i + 1) % g.p.length];
       const dx = bb[0] - a[0], dz = bb[1] - a[1];
@@ -914,11 +915,12 @@ export function buildWorld(scene, data, tex, terrain) {
       for (let d = 2.5; d < L - 1; d += 3.6) {
         const x = a[0] + ux * d + nx * 0.8;
         const z = a[1] + uz * d + nz * 0.8;
-        const y = (terrain ? terrain.sample(x, z) : 0) + 0.62;
-        flowerSpots.push({ x, z, y, rot: Math.atan2(ux, uz), color: flowerSpots.length % 5 });
+        const baseY = (terrain ? terrain.sample(x, z) : 0) + FLOWERBED_H;
+        // baseY 是花池顶部，不是原始地面；所有茎、叶、花都从这里起，避免长到路面。
+        flowerSpots.push({ x, z, baseY, rot: Math.atan2(ux, uz), color: flowerSpots.length % 5 });
         // 花圃里铺低矮草簇，沿花带两侧交错分布
-        grassSpots.push({ x: x + nx * 0.55, z: z + nz * 0.55, y, rot: Math.atan2(ux, uz), color: 0 });
-        grassSpots.push({ x: x - nx * 0.55, z: z - nz * 0.55, y, rot: Math.atan2(ux, uz), color: 0 });
+        grassSpots.push({ x: x + nx * 0.55, z: z + nz * 0.55, baseY, rot: Math.atan2(ux, uz), color: 0 });
+        grassSpots.push({ x: x - nx * 0.55, z: z - nz * 0.55, baseY, rot: Math.atan2(ux, uz), color: 0 });
       }
     }
   }
@@ -1264,7 +1266,7 @@ export function buildWorld(scene, data, tex, terrain) {
       minX = Math.min(minX, x); maxX = Math.max(maxX, x);
       minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
     }
-    colliders.push({ p: fb.p, h: base + 0.24, baseY: base,
+    colliders.push({ p: fb.p, h: 0.62, baseY: base,
       minX, maxX, minZ, maxZ, n: '彩虹大道花圃', k: 'flowerbed', bedH: 0.62 });
   }
 
@@ -1520,7 +1522,7 @@ function makeFlowerGrass(spots) {
   const up = new THREE.Vector3(0, 1, 0);
   for (let i = 0; i < spots.length; i++) {
     const s = spots[i];
-    p.set(s.x, s.y + 0.02, s.z);
+    p.set(s.x, s.baseY + 0.025, s.z);
     q.setFromAxisAngle(up, s.rot + (i % 3) * 0.7);
     const sc = 0.8 + (i % 4) * 0.12;
     scale.set(sc, sc, sc);
@@ -1554,7 +1556,7 @@ function makeFlowers(spots) {
   for (let i = 0; i < spots.length; i++) {
     const s = spots[i];
     const sc = 0.75 + (i % 5) * 0.08;
-    p.set(s.x, s.y + 0.02, s.z);
+    p.set(s.x, s.baseY + 0.025, s.z);
     q.setFromAxisAngle(up, s.rot);
     scale.set(sc, sc, sc);
     m.compose(p, q, scale);
