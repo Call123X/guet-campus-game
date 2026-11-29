@@ -8,6 +8,9 @@ const WALK = 4.6;
 const RUN = 9.2;
 const JUMP = 8.4;
 const RIDE = 9.6;
+
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
 const FLY = 13.5;
 const FLY_FAST = 30;
 
@@ -111,8 +114,6 @@ function makeCharacter() {
   const hairMat = new THREE.MeshStandardMaterial({ color: 0x1a1512, roughness: 0.46, metalness: 0.06 });
   const shoeMat = new THREE.MeshStandardMaterial({ color: 0xf2f0ea, roughness: 0.7 });
   const soleMat = new THREE.MeshStandardMaterial({ color: 0xc7c2b7, roughness: 0.88 });
-  const bagMat = new THREE.MeshStandardMaterial({ color: 0x3a4640, roughness: 0.86 });
-  const strapMat = new THREE.MeshStandardMaterial({ color: 0x252c28, roughness: 0.9 });
   const eyeMat = new THREE.MeshStandardMaterial({ color: 0x2a2320, roughness: 0.35 });
 
   const HIP_Y = 0.90;
@@ -267,7 +268,7 @@ function makeCharacter() {
   }
 
   /* ---------------- 腿：大腿小腿都有锥度 ---------------- */
-  const legs = [], knees = [];
+  const legs = [], knees = [], soles = [], feetParts = [];
   for (const s of [-1, 1]) {
     const hip = new THREE.Group();
     hip.position.set(s * 0.083, -0.015, 0);
@@ -303,6 +304,7 @@ function makeCharacter() {
     const sole = new THREE.Mesh(new RoundedBoxGeometry(0.104, 0.028, 0.245, 1, 0.012), soleMat);
     sole.position.set(0, -0.424, 0.04);
     knee.add(sole);
+    soles.push(sole);
     const toe = new THREE.Mesh(new THREE.SphereGeometry(0.05, 14, 10), shoeMat);
     toe.scale.set(0.98, 0.66, 1.05);
     toe.position.set(0, -0.388, 0.145);
@@ -311,36 +313,14 @@ function makeCharacter() {
     const tongue = new THREE.Mesh(new RoundedBoxGeometry(0.07, 0.03, 0.06, 1, 0.012), shoeMat);
     tongue.position.set(0, -0.356, 0.10);
     knee.add(tongue);
-  }
-
-  /* ---------------- 双肩包 ---------------- */
-  const bag = new THREE.Group();
-  bag.position.set(0, 0.30, -0.15);
-  hips.add(bag);
-  const bagBody = new THREE.Mesh(new RoundedBoxGeometry(0.27, 0.35, 0.14, 2, 0.045), bagMat);
-  bag.add(bagBody);
-  const lid = new THREE.Mesh(new RoundedBoxGeometry(0.265, 0.10, 0.15, 2, 0.04), bagMat);
-  lid.position.y = 0.155;
-  bag.add(lid);
-  const pocket = new THREE.Mesh(new RoundedBoxGeometry(0.17, 0.13, 0.05, 1, 0.02), bagMat);
-  pocket.position.set(0, -0.085, 0.088);
-  bag.add(pocket);
-  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.008, 6, 14, Math.PI), strapMat);
-  handle.position.set(0, 0.20, -0.01);
-  bag.add(handle);
-  for (const s of [-1, 1]) {
-    const strap = new THREE.Mesh(new RoundedBoxGeometry(0.042, 0.34, 0.02, 1, 0.008), strapMat);
-    strap.position.set(s * 0.108, 0.02, 0.125);
-    strap.rotation.x = -0.10;
-    strap.rotation.z = s * 0.04;
-    bag.add(strap);
+    feetParts.push([shoe, sole, toe, tongue]);
   }
 
   g.traverse(o => {
     if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; }
   });
 
-  g.userData = { hips, torso, head, legs, knees, arms, elbows, bag, HIP_Y };
+  g.userData = { hips, torso, head, legs, knees, arms, elbows, soles, feetParts, HIP_Y };
   return g;
 }
 
@@ -641,7 +621,7 @@ export class Player {
     this.walkPhase += dt * (3.2 + sp * 1.25);
     const p = this.walkPhase;
     const amp = 0.14 + k * 0.72;
-    const { hips, torso, head, legs, knees, arms, elbows, bag, HIP_Y } = this.mesh.userData;
+    const { hips, torso, head, legs, knees, arms, elbows, soles, feetParts, HIP_Y } = this.mesh.userData;
 
     if (this.creative) {
       const { hips, torso, head, legs, knees, arms, elbows } = this.mesh.userData;
@@ -746,13 +726,19 @@ export class Player {
       knees[1].rotation.x = Math.max(0, -swing) * (0.45 + k * 0.75) + 0.04;
       arms[0].rotation.x = -swing * 0.72;
       arms[1].rotation.x = swing * 0.72;
-      elbows[0].rotation.x = 0.18 + k * 0.45 + Math.max(0, swing) * 0.4;
-      elbows[1].rotation.x = 0.18 + k * 0.45 + Math.max(0, -swing) * 0.4;
+      elbows[0].rotation.x = 0.12 + k * 0.55 + Math.max(0, swing) * 0.35;
+      elbows[1].rotation.x = 0.12 + k * 0.55 + Math.max(0, -swing) * 0.35;
     }
 
-    // 髋部起伏 + 前倾
-    const bob = air ? 0 : Math.abs(Math.sin(p)) * 0.024 * (0.4 + k);
-    hips.position.y = HIP_Y + bob;
+    // 髋高：膝盖一弯腿就变短，得把骨盆压低，不然人会浮在半空走路
+    const THIGH = 0.44, CALF = 0.438;   // 髋到膝、膝到鞋底，按建模时的实际尺寸
+    const legLen = (h, kn) => THIGH * Math.cos(h) + CALF * Math.cos(h + kn);
+    const dropL = legLen(legs[0].rotation.x, Math.abs(knees[0].rotation.x));
+    const dropR = legLen(legs[1].rotation.x, Math.abs(knees[1].rotation.x));
+    const support = Math.max(dropL, dropR);
+    const bob = air ? 0 : Math.abs(Math.sin(p)) * 0.012 * k;
+    hips.position.y = support + bob + 0.014;
+
     hips.rotation.x = -k * 0.07;
     hips.rotation.z = Math.sin(p) * 0.03 * k;
 
@@ -760,12 +746,25 @@ export class Player {
     const breathe = Math.sin(performance.now() * 0.0016) * 0.006;
     torso.rotation.y = -Math.sin(p) * 0.12 * k;
     torso.scale.set(1.06, 1.0 + (sp < 0.4 ? breathe : 0), 0.64);
-    bag.rotation.z = Math.sin(p) * 0.05 * k;
-    bag.rotation.x = -k * 0.04 + Math.sin(p * 2) * 0.02 * k;
     head.rotation.y = Math.sin(p) * 0.06 * k;
     head.rotation.x = k * 0.03;
 
+    // 脚踝补偿：鞋跟着小腿转会一直踮着脚，这里把它掰回来保持水平
+    if (feetParts && feetParts.length === 2) {
+      for (let i = 0; i < 2; i++) {
+        const a = -(legs[i].rotation.x + knees[i].rotation.x) * 0.85;
+        for (const part of feetParts[i]) part.rotation.x = a;
+      }
+    }
+
     this.mesh.position.y = this.pos.y;
+    // 所有关节都摆完再贴地：算两只鞋底的世界高度，把骨盆整体压下去
+    if (!air && soles && soles.length === 2) {
+      this.mesh.updateMatrixWorld(true);
+      const a = soles[0].getWorldPosition(_v1).y;
+      const b = soles[1].getWorldPosition(_v2).y;
+      hips.position.y -= (Math.min(a, b) - this.pos.y) - 0.014;
+    }
   }
 }
 
