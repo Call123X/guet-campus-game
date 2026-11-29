@@ -4,15 +4,17 @@ import * as THREE from 'three';
 
 // 可切换的角色（都是 CC0，Quaternius 那套）
 export const CHARACTERS = [
+  { id: 'classic', name: '经典小人', procedural: true },
   { id: 'casual2', name: '休闲男 A', file: 'Casual2_Male.fbx' },
   { id: 'casual', name: '休闲男 B', file: 'Casual_Male.fbx' },
   { id: 'casual3', name: '休闲男 C', file: 'Casual3_Male.fbx' },
   { id: 'student', name: '学生妹', file: 'Casual2_Female.fbx' },
   { id: 'student2', name: '学生妹 B', file: 'Casual3_Female.fbx' },
+  { id: 'realistic', name: '写实男', file: 'BaldMan_Painted_Rigged.fbx', rig: true },
 ];
 
 export const DEFAULT_LOOK = {
-  character: 0,
+  character: 1,   // 默认休闲男 A（学生）
   skin: 1,      // 肤色索引
   hair: 0,      // 发型索引
   shirt: 0,     // 上衣颜色索引

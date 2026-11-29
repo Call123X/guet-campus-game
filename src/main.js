@@ -683,7 +683,7 @@ async function boot() {
     started = true;
   }
 
-  window.__game = { scene, camera, renderer, world, player, camCtl, data, setNight, minimap, bigmap, crowd, onUse, nearestBuilding, enterBuilding, leaveBuilding, saveNow, snapshot, store, isInWater, die, respawn, HOSPITAL, HOSPITAL_DOOR, startRescue, updateRescue, getRescue: () => rescue, isSwimming: () => swimming, getHealth: () => health, getLook: () => look, setLook: (l) => { look = { ...look, ...l }; if (window.__avatar) applyLook(window.__avatar.root, look); }, get shuttles() { return shuttles; }, get aboardBus() { return aboardBus; }, boardShuttle, leaveShuttle, getNet: () => net, startMultiplayer, toggleCreative };
+  window.__game = { scene, camera, renderer, world, player, camCtl, data, setNight, minimap, bigmap, crowd, onUse, nearestBuilding, enterBuilding, leaveBuilding, saveNow, snapshot, store, isInWater, die, respawn, HOSPITAL, HOSPITAL_DOOR, startRescue, updateRescue, getRescue: () => rescue, isSwimming: () => swimming, getHealth: () => health, getLook: () => look, setCharacter, setLook: (l) => { look = { ...look, ...l }; if (window.__avatar) applyLook(window.__avatar.root, look); }, get shuttles() { return shuttles; }, get aboardBus() { return aboardBus; }, boardShuttle, leaveShuttle, getNet: () => net, startMultiplayer, toggleCreative };
 }
 
 function findSpawn(x, z) {
@@ -1145,15 +1145,29 @@ async function setCharacter(index) {
   const def = CHARACTERS[id];
   const tag = document.getElementById('avatarTag');
 
+  // 最初那个程序化小人
+  if (def.procedural) {
+    player.useProcedural();
+    window.__avatar = null;
+    if (tag) tag.textContent = def.name;
+    refreshLookPanel();
+    return null;
+  }
+
   let av = charCache.get(def.id);
   if (!av) {
-    av = await loadClipAvatar('./assets/avatar/q/' + def.file, { height: 1.76 });
+    av = def.rig
+      ? new SkeletalAvatar(await loadRig('./assets/avatar/BaldMan_Painted_Rigged.fbx', {
+          height: 1.76,
+          texture: './assets/avatar/BaldMan_Default_AlbedoTransparency.png',
+        }))
+      : await loadClipAvatar('./assets/avatar/q/' + def.file, { height: 1.76 });
     charCache.set(def.id, av);
   } else {
     av.root.visible = true;
   }
   player.useSkeletalAvatar(av);
-  applyLook(av.root, look);
+  if (!def.rig) applyLook(av.root, look);
   window.__avatar = av;
   if (tag) tag.textContent = def.name;
   refreshLookPanel();

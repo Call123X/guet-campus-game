@@ -446,6 +446,20 @@ export class Player {
 
   get skeletal() { return !!this.avatar; }
 
+  /** 切回最初那个程序化小人（骨骼角色会被摘掉） */
+  useProcedural() {
+    if (this.avatar) {
+      if (this.avatar.root) this.mesh.remove(this.avatar.root);
+      if (this.avatar.mixer) this.avatar.mixer.stopAllAction();
+      this.avatar = null;
+    }
+    for (const c of [...this.mesh.children]) this.mesh.remove(c);
+    const g = makeCharacter();
+    for (const c of [...g.children]) this.mesh.add(c);
+    this.mesh.userData = g.userData;
+    this.wheelie = 0;
+  }
+
   spawn(x, z) {
     this.pos.set(x, 0, z);
     this.vel.set(0, 0, 0);
