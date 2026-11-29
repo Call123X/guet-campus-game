@@ -522,7 +522,8 @@ export class Player {
     for (let iter = 0; iter < 2; iter++) {
       let pushed = false;
       for (const c of this.grid.near(this.pos.x, this.pos.z)) {
-        if (this.pos.y > c.h - 0.2) continue;
+        const colliderTop = c.baseY !== undefined ? c.baseY + c.h : c.h;
+        if (this.pos.y > colliderTop - 0.2) continue;
         if (this.pos.x < c.minX - PLAYER_R - 1 || this.pos.x > c.maxX + PLAYER_R + 1) continue;
         if (this.pos.z < c.minZ - PLAYER_R - 1 || this.pos.z > c.maxZ + PLAYER_R + 1) continue;
         const inside = pointInPoly(this.pos.x, this.pos.z, c.p);

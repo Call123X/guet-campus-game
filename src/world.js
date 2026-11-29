@@ -640,6 +640,32 @@ function buildBoardwalks(data, terrain) {
       db.tri(B, T3, T4, [0, 0], [1, 1], [0, 1], EDGE, [-nx, 0, -nz]);
       dist += L;
     }
+    // ---- 转弯处补角：上一段末尾和下一段起点的边线点不重合，
+    // ---- 外侧会露出一个三角缺口（能看到水面）。每个顶点补两块三角形盖住。
+    const WHITE = new THREE.Color('#ffffff');
+    const fillCorner = (P1, P2, p) => {
+      const e1x = P1[0] - p[0], e1z = P1[2] - p[2];
+      const e2x = P2[0] - p[0], e2z = P2[2] - p[2];
+      const cr = e1x * e2z - e1z * e2x;
+      if (cr > 0) db.tri(P1, P2, p, [0.5, 0], [0.5, 0], [0.5, 0], WHITE, [0, 1, 0]);
+      else        db.tri(P2, P1, p, [0.5, 0], [0.5, 0], [0.5, 0], WHITE, [0, 1, 0]);
+    };
+    for (let i = 1; i < pts.length - 1; i++) {
+      const pv = pts[i];
+      const a1 = pts[i - 1], c1 = pts[i + 1];
+      const dx1 = pv[0] - a1[0], dz1 = pv[1] - a1[1];
+      const dx2 = c1[0] - pv[0], dz2 = c1[1] - pv[1];
+      const L1 = Math.hypot(dx1, dz1) || 1, L2 = Math.hypot(dx2, dz2) || 1;
+      const n1x = -dz1 / L1, n1z = dx1 / L1;
+      const n2x = -dz2 / L2, n2z = dx2 / L2;
+      // 两侧都补：外侧补洞，内侧轻微重叠无害
+      const p3 = [pv[0], y, pv[1]];
+      for (const side of [-1, 1]) {
+        const P1 = [pv[0] + n1x * half * side, y, pv[1] + n1z * half * side];
+        const P2 = [pv[0] + n2x * half * side, y, pv[1] + n2z * half * side];
+        fillCorner(P1, P2, p3);
+      }
+    }
     const deckMesh = new THREE.Mesh(db.build(), matDeck);
     deckMesh.castShadow = true; deckMesh.receiveShadow = true;
     if (deckMesh.geometry) g.add(deckMesh);
@@ -1246,6 +1272,23 @@ export function buildWorld(scene, data, tex, terrain) {
   roofs.receiveShadow = true;
   roofs.name = 'roofs';
   group.add(roofs);
+
+  /* ---------- 立体花池碰撞 ---------- */
+  // 花池是实体矮墙：人从路面靠近时不能直接穿过去；站到花池顶面则由 Heights 提供高度。
+  for (const fb of data.ground) {
+    if (fb.k !== 'flowerbed' || fb.p.length < 3) continue;
+    let cx = 0, cz = 0;
+    for (const [x, z] of fb.p) { cx += x; cz += z; }
+    cx /= fb.p.length; cz /= fb.p.length;
+    const base = terrain ? terrain.sample(cx, cz) : 0;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [x, z] of fb.p) {
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+    }
+    colliders.push({ p: fb.p, h: base + 0.24, baseY: base,
+      minX, maxX, minZ, maxZ, n: '彩虹大道花圃', k: 'flowerbed' });
+  }
 
   /* ---------- 树 ---------- */
   // 道路占用索引：树干、电动车都不能摆在路面上
