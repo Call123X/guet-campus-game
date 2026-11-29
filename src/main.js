@@ -14,7 +14,7 @@ import { loadTextures } from './textures.js';
 import { VEHICLE_TYPES } from './vehicles.js';
 import { loadRig } from './rig.js';
 import { SkeletalAvatar, loadClipAvatar } from './avatar.js';
-import { DEFAULT_LOOK, PALETTE, applyLook, cycle, describe } from './appearance.js';
+import { DEFAULT_LOOK, PALETTE, CHARACTERS, applyLook, cycle, describe } from './appearance.js';
 import { buildRoute, Shuttle } from './shuttle.js';
 
 const canvas = document.getElementById('game');
@@ -629,30 +629,21 @@ async function boot() {
   bindMapDrag();
   crowd = new Crowd(scene, data.roads, 70, heights);
 
-  // 学生角色（CC0，Quaternius 休闲男 + 32 骨骼动画）
-  // 载入失败就退到真人扫描模型，再失败就继续用程序化小人
+  // 学生角色（CC0，Quaternius + 32 骨骼动画），支持在面板里切换
   const tag = document.getElementById('avatarTag');
-  loadClipAvatar('./assets/avatar/q/Casual2_Male.fbx', { height: 1.76 })
-    .then(av => {
-      player.useSkeletalAvatar(av);
-      applyLook(av.root, look);
-      if (tag) tag.textContent = '学生角色';
-      window.__avatar = av;
-      refreshLookPanel();
-    })
-    .catch(err => {
-      console.warn('学生模型加载失败，试真人模型', err);
-      return loadRig('./assets/avatar/BaldMan_Painted_Rigged.fbx', {
-        height: 1.76,
-        texture: './assets/avatar/BaldMan_Default_AlbedoTransparency.png',
-      }).then(rig => {
-        player.useSkeletalAvatar(new SkeletalAvatar(rig));
-        if (tag) tag.textContent = '真人模型';
-      }).catch(e2 => {
-        console.warn('真人模型也失败，回退程序化小人', e2);
-        if (tag) tag.textContent = '简化模型';
-      });
+  setCharacter(look.character ?? 0).catch(err => {
+    console.warn('角色加载失败，回退真人模型', err);
+    return loadRig('./assets/avatar/BaldMan_Painted_Rigged.fbx', {
+      height: 1.76,
+      texture: './assets/avatar/BaldMan_Default_AlbedoTransparency.png',
+    }).then(rig => {
+      player.useSkeletalAvatar(new SkeletalAvatar(rig));
+      if (tag) tag.textContent = '真人模型';
+    }).catch(e2 => {
+      console.warn('真人模型也失败，回退程序化小人', e2);
+      if (tag) tag.textContent = '简化模型';
     });
+  });
 
   const mapCanvas = buildMinimapCanvas(data);
   minimap = new Minimap(document.getElementById('minimap'), mapCanvas, { range: 260, min: 60, max: 700, labels: data.labels });
@@ -1145,6 +1136,30 @@ function bindMapDrag() {
 }
 
 /* ------------------------------------------------------------ 外观 */
+const charCache = new Map();
+
+/** 切换角色：载入（有缓存就直接用）→ 挂到玩家身上 → 套用外观 */
+async function setCharacter(index) {
+  const id = ((index ?? 0) + CHARACTERS.length) % CHARACTERS.length;
+  look.character = id;
+  const def = CHARACTERS[id];
+  const tag = document.getElementById('avatarTag');
+
+  let av = charCache.get(def.id);
+  if (!av) {
+    av = await loadClipAvatar('./assets/avatar/q/' + def.file, { height: 1.76 });
+    charCache.set(def.id, av);
+  } else {
+    av.root.visible = true;
+  }
+  player.useSkeletalAvatar(av);
+  applyLook(av.root, look);
+  window.__avatar = av;
+  if (tag) tag.textContent = def.name;
+  refreshLookPanel();
+  return av;
+}
+
 let lookOpen = false;
 
 function toggleLook(force) {
@@ -1169,6 +1184,11 @@ function refreshLookPanel() {
 }
 
 function changeLook(key, dir) {
+  if (key === 'character') {
+    const next = ((look.character ?? 0) + dir + CHARACTERS.length) % CHARACTERS.length;
+    setCharacter(next).then(() => saveNow(false)).catch(e => console.warn(e));
+    return;
+  }
   look = cycle(look, key, dir);
   if (window.__avatar) applyLook(window.__avatar.root, look);
   refreshLookPanel();

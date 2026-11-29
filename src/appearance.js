@@ -2,7 +2,17 @@
 // 所有选择都写进存档，下次进来还是这个样子
 import * as THREE from 'three';
 
+// 可切换的角色（都是 CC0，Quaternius 那套）
+export const CHARACTERS = [
+  { id: 'casual2', name: '休闲男 A', file: 'Casual2_Male.fbx' },
+  { id: 'casual', name: '休闲男 B', file: 'Casual_Male.fbx' },
+  { id: 'casual3', name: '休闲男 C', file: 'Casual3_Male.fbx' },
+  { id: 'student', name: '学生妹', file: 'Casual2_Female.fbx' },
+  { id: 'student2', name: '学生妹 B', file: 'Casual3_Female.fbx' },
+];
+
 export const DEFAULT_LOOK = {
+  character: 0,
   skin: 1,      // 肤色索引
   hair: 0,      // 发型索引
   shirt: 0,     // 上衣颜色索引
@@ -130,6 +140,7 @@ export function cycle(look, key, dir = 1) {
 }
 
 export function describe(look, key) {
+  if (key === 'character') return CHARACTERS[((look.character ?? 0) % CHARACTERS.length + CHARACTERS.length) % CHARACTERS.length].name;
   const item = pick(PALETTE[key], look[key] ?? 0);
   return item && item.name ? item.name : String(item);
 }

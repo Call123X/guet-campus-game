@@ -427,13 +427,19 @@ export class Player {
 
   /** 换成骨骼人物：root 是 glTF 场景，avatar 是 Avatar 控制器 */
   useSkeletalAvatar(avatar) {
-    // 不要动 position：loadRig 已经把它抬到"脚底贴地"的位置了
+    // 换角色：先把旧的摘掉，别叠在一起
+    if (this.avatar && this.avatar.root) {
+      this.mesh.remove(this.avatar.root);
+      if (this.avatar.mixer) this.avatar.mixer.stopAllAction();
+    }
+    // 不要动 position：载入时已经把它抬到"脚底贴地"的位置了
     avatar.root.rotation.set(0, 0, 0);
     this.mesh.add(avatar.root);
     // 程序化小人的部件直接摘掉，别留着占包围盒和阴影
     for (const c of [...this.mesh.children]) {
       if (c !== avatar.root) this.mesh.remove(c);
     }
+    this.avatar = null;
     this.avatar = avatar;
     this.mesh.userData.hips = null;
   }
