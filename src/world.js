@@ -612,59 +612,35 @@ function buildBoardwalks(data, terrain) {
     if (pts.length < 2) continue;
     const y = w.level + 1.12;
 
-    // ---- 桥面板：横向木板，UV 按"沿路的距离"铺，板缝垂直于路 ----
+    // ---- 桥面板：用 ribbonQuads 生成条带（自带 miter 斜接，和道路一样的算法，
+    // ---- 转弯处自动闭合，不会缺角）。横向木板 UV 沿路展开。
     const db = new GeoBuilder();
-    let dist = 0;
-    for (let i = 1; i < pts.length; i++) {
-      const a = pts[i - 1], c = pts[i];
-      const dx = c[0] - a[0], dz = c[1] - a[1];
-      const L = Math.hypot(dx, dz) || 1;
-      const nx = -dz / L, nz = dx / L;
-      const A = [a[0] + nx * half, y, a[1] + nz * half];
-      const B = [a[0] - nx * half, y, a[1] - nz * half];
-      const C = [c[0] + nx * half, y, c[1] + nz * half];
-      const D = [c[0] - nx * half, y, c[1] - nz * half];
-      const u0 = 0.5;                       // 板子横向在 0.5 附近
-      const v0 = dist / 0.42, v1 = (dist + L) / 0.42;   // 每 42cm 一块板
-      const WHITE = new THREE.Color('#ffffff');
-      db.tri(A, C, D, [u0, v0], [u0, v1], [u0, v1], WHITE, [0, 1, 0]);
-      db.tri(A, D, B, [u0, v0], [u0, v1], [u0, v0], WHITE, [0, 1, 0]);
-      // 侧裙板（两片竖着的木板）
-      const SK = 0.28;
-      const T1 = [A[0], y - SK, A[2]], T2 = [C[0], y - SK, C[2]];
-      const T3 = [B[0], y - SK, B[2]], T4 = [D[0], y - SK, D[2]];
-      const EDGE = new THREE.Color('#7c5c36');
-      db.tri(A, C, T2, [0, 0], [1, 0], [1, 1], EDGE, [nx, 0, nz]);
-      db.tri(A, T2, T1, [0, 0], [1, 1], [0, 1], EDGE, [nx, 0, nz]);
-      db.tri(B, T4, D, [0, 0], [1, 0], [1, 1], EDGE, [-nx, 0, -nz]);
-      db.tri(B, T3, T4, [0, 0], [1, 1], [0, 1], EDGE, [-nx, 0, -nz]);
-      dist += L;
-    }
-    // ---- 转弯处补角：上一段末尾和下一段起点的边线点不重合，
-    // ---- 外侧会露出一个三角缺口（能看到水面）。每个顶点补两块三角形盖住。
+    const quads = ribbonQuads(pts, DECK_W);
     const WHITE = new THREE.Color('#ffffff');
-    const fillCorner = (P1, P2, p) => {
-      const e1x = P1[0] - p[0], e1z = P1[2] - p[2];
-      const e2x = P2[0] - p[0], e2z = P2[2] - p[2];
-      const cr = e1x * e2z - e1z * e2x;
-      if (cr > 0) db.tri(P1, P2, p, [0.5, 0], [0.5, 0], [0.5, 0], WHITE, [0, 1, 0]);
-      else        db.tri(P2, P1, p, [0.5, 0], [0.5, 0], [0.5, 0], WHITE, [0, 1, 0]);
-    };
-    for (let i = 1; i < pts.length - 1; i++) {
-      const pv = pts[i];
-      const a1 = pts[i - 1], c1 = pts[i + 1];
-      const dx1 = pv[0] - a1[0], dz1 = pv[1] - a1[1];
-      const dx2 = c1[0] - pv[0], dz2 = c1[1] - pv[1];
-      const L1 = Math.hypot(dx1, dz1) || 1, L2 = Math.hypot(dx2, dz2) || 1;
-      const n1x = -dz1 / L1, n1z = dx1 / L1;
-      const n2x = -dz2 / L2, n2z = dx2 / L2;
-      // 两侧都补：外侧补洞，内侧轻微重叠无害
-      const p3 = [pv[0], y, pv[1]];
-      for (const side of [-1, 1]) {
-        const P1 = [pv[0] + n1x * half * side, y, pv[1] + n1z * half * side];
-        const P2 = [pv[0] + n2x * half * side, y, pv[1] + n2z * half * side];
-        fillCorner(P1, P2, p3);
-      }
+    const EDGE = new THREE.Color('#7c5c36');
+    let dist = 0;
+    for (const q of quads) {
+      const [L0, R0, R1, L1] = q;
+      const segLen = Math.hypot(L1[0] - L0[0], L1[1] - L0[1]);
+      const A = [L0[0], y, L0[1]], B = [R0[0], y, R0[1]];
+      const C = [L1[0], y, L1[1]], D = [R1[0], y, R1[1]];
+      const v0 = dist / 0.42, v1 = (dist + segLen) / 0.42;
+      // 朝向同道路：a→d→c→b 正面朝上
+      db.tri(A, D, C, [0.5, v0], [0.5, v1], [0.5, v1], WHITE, [0, 1, 0]);
+      db.tri(A, C, B, [0.5, v0], [0.5, v1], [0.5, v0], WHITE, [0, 1, 0]);
+      // 侧裙板：沿左右边线的竖向条带
+      const SK = 0.28;
+      const side = (P0, P1, sgn) => {
+        const dx = P1[0] - P0[0], dz = P1[1] - P0[1];
+        const L = Math.hypot(dx, dz) || 1;
+        const nx = -dz / L * sgn, nz = dx / L * sgn;
+        const T0 = [P0[0], y - SK, P0[1]], T1 = [P1[0], y - SK, P1[1]];
+        db.tri([P0[0], y, P0[1]], [P1[0], y, P1[1]], T1, [0, 0], [1, 0], [1, 1], EDGE, [nx, 0, nz]);
+        db.tri([P0[0], y, P0[1]], T1, T0, [0, 0], [1, 1], [0, 1], EDGE, [nx, 0, nz]);
+      };
+      side(L0, L1, 1);
+      side(R0, R1, -1);
+      dist += segLen;
     }
     const deckMesh = new THREE.Mesh(db.build(), matDeck);
     deckMesh.castShadow = true; deckMesh.receiveShadow = true;
@@ -924,8 +900,10 @@ export function buildWorld(scene, data, tex, terrain) {
   for (const g of data.ground) {
     if (g.k !== 'flowerbed') continue;
     // 花圃不是一块浮起来的路面：底面贴原地形，四周是实体矮墙，内部土面只抬 24cm。
-    addFlowerbedWalls(flowerWallB, g.p, 0, 0.24, new THREE.Color('#6e5138'));
-    addDrapedPoly(flowerB, g.p, 0.24, new THREE.Color('#8a6b4a'), 1 / 2.5, terrain, 4.5);
+    // 立体花池：墙高 0.62m，顶部草坪抬高 0.62m；宽度由数据生成器控制在 1.35m。
+    const BED_H = 0.62;
+    addFlowerbedWalls(flowerWallB, g.p, 0, BED_H, new THREE.Color('#6e5138'));
+    addDrapedPoly(flowerB, g.p, BED_H, new THREE.Color('#ffffff'), 1 / 2.5, terrain, 4.5);
     for (let i = 0; i < g.p.length; i++) {
       const a = g.p[i], bb = g.p[(i + 1) % g.p.length];
       const dx = bb[0] - a[0], dz = bb[1] - a[1];
@@ -936,7 +914,7 @@ export function buildWorld(scene, data, tex, terrain) {
       for (let d = 2.5; d < L - 1; d += 3.6) {
         const x = a[0] + ux * d + nx * 0.8;
         const z = a[1] + uz * d + nz * 0.8;
-        const y = (terrain ? terrain.sample(x, z) : 0) + 0.24;
+        const y = (terrain ? terrain.sample(x, z) : 0) + 0.62;
         flowerSpots.push({ x, z, y, rot: Math.atan2(ux, uz), color: flowerSpots.length % 5 });
         // 花圃里铺低矮草簇，沿花带两侧交错分布
         grassSpots.push({ x: x + nx * 0.55, z: z + nz * 0.55, y, rot: Math.atan2(ux, uz), color: 0 });
@@ -1287,7 +1265,7 @@ export function buildWorld(scene, data, tex, terrain) {
       minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
     }
     colliders.push({ p: fb.p, h: base + 0.24, baseY: base,
-      minX, maxX, minZ, maxZ, n: '彩虹大道花圃', k: 'flowerbed' });
+      minX, maxX, minZ, maxZ, n: '彩虹大道花圃', k: 'flowerbed', bedH: 0.62 });
   }
 
   /* ---------- 树 ---------- */
@@ -1542,7 +1520,7 @@ function makeFlowerGrass(spots) {
   const up = new THREE.Vector3(0, 1, 0);
   for (let i = 0; i < spots.length; i++) {
     const s = spots[i];
-    p.set(s.x, s.y + 0.24, s.z);
+    p.set(s.x, s.y + 0.02, s.z);
     q.setFromAxisAngle(up, s.rot + (i % 3) * 0.7);
     const sc = 0.8 + (i % 4) * 0.12;
     scale.set(sc, sc, sc);

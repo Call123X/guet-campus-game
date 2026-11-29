@@ -49,7 +49,7 @@ export class Heights {
     // 铺装的地块（广场、停车场、球场）比草地高一点
     for (const g of data.ground) {
       if (g.k === 'green' || g.k === 'forest') continue;
-      const rec = { p: g.p, h: g.k === 'flowerbed' ? 0.24 : 0.16 };
+      const rec = { p: g.p, h: g.k === 'flowerbed' ? 0.62 : 0.16 };
       this.flats.push(rec);
       this._insertPoly(rec.p, rec);
     }

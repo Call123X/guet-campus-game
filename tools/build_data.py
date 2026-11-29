@@ -374,7 +374,7 @@ def add_rainbow_avenue_flowerbeds(raw, roads, ground):
         return 0
 
     added = 0
-    # 路两边各留 2.6m 花圃：道路宽 8m，两侧从路缘外开始。
+    # 路两边各留 1.35m 花圃：单侧宽度严格小于半条 8m 路面，不侵占车道。
     for line in segs:
         for i in range(1, len(line)):
             a, b = line[i - 1], line[i]
@@ -385,8 +385,9 @@ def add_rainbow_avenue_flowerbeds(raw, roads, ground):
             ux, uz = dx / length, dz / length
             nx, nz = -uz, ux
             for side in (-1, 1):
-                off0 = 4.8 * side
-                off1 = 7.6 * side
+                # 彩虹大道 residential 宽约 8m：从路缘 4.1m 外开始，花池宽 1.35m
+                off0 = 4.15 * side
+                off1 = 5.50 * side
                 # 端点缩 1.5m，避免花圃盖到路口
                 s0, s1 = 1.5, length - 1.5
                 if s1 <= s0:
