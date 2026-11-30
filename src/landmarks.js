@@ -60,6 +60,62 @@ function pavilion(x, z, s = 1) {
   return mesh;
 }
 
+
+/* 校训石：桂电校训「正德 厚学 笃行 致新」，南门内草坪上那块石头 */
+function mottoStone(x, z, ry = 0) {
+  const g = new THREE.Group();
+  const rock = new THREE.Color('#8f8b82');
+  const parts = [];
+  // 主体：一块略歪的厚石板
+  const body = new THREE.BoxGeometry(4.6, 2.1, 1.15);
+  body.translate(0, 1.05, 0);
+  parts.push(tint(body, rock));
+  // 基座
+  parts.push(box(5.4, 0.35, 1.7, 0, 0.17, 0, new THREE.Color('#75716a')));
+  // 两侧矮石
+  parts.push(box(0.8, 1.2, 1.0, -3.1, 0.6, 0, new THREE.Color('#7d7972')));
+  parts.push(box(0.8, 1.2, 1.0, 3.1, 0.6, 0, new THREE.Color('#7d7972')));
+
+  const mesh = new THREE.Mesh(mergeGeometries(parts, false), new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.95, metalness: 0,
+  }));
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  g.add(mesh);
+
+  // 正面刻字
+  const c = document.createElement('canvas');
+  c.width = 1024; c.height = 320;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#8b877e';
+  ctx.fillRect(0, 0, c.width, c.height);
+  // 石材质感：随机深浅斑点
+  for (let i = 0; i < 2600; i++) {
+    const a = Math.random() * 0.09;
+    ctx.fillStyle = Math.random() < 0.5 ? `rgba(0,0,0,${a})` : `rgba(255,255,255,${a})`;
+    ctx.fillRect(Math.random() * c.width, Math.random() * c.height, 2 + Math.random() * 5, 2 + Math.random() * 4);
+  }
+  ctx.fillStyle = '#7a1f18';
+  ctx.font = '700 96px "STKaiti", "Kaiti SC", "PingFang SC", serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('正德  厚学  笃行  致新', c.width / 2, c.height / 2 + 6);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+
+  const face = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.3, 1.34),
+    new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, metalness: 0 })
+  );
+  face.position.set(0, 1.12, 0.59);
+  g.add(face);
+
+  g.position.set(x, 0, z);
+  g.rotation.y = ry;
+  g.name = 'motto-stone';
+  return g;
+}
+
 /* 南门：两根门柱 + 横梁 + 校名牌 */
 function gate(x, z, ry = 0, title = '桂林电子科技大学') {
   const g = new THREE.Group();
@@ -198,6 +254,9 @@ export function buildLandmarks(scene, data, terrain = null) {
       group.add(pavilion(px + (dx / l) * 7, pz + (dz / l) * 7, 1.0));
     }
   }
+
+  /* 校训石：南门进来正对的草坪上 */
+  group.add(mottoStone(301, 151, Math.PI * 0.02));
 
   /* 南门 */
   group.add(gate(270, 820, 0.06));

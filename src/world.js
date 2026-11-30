@@ -815,10 +815,12 @@ export function buildWorld(scene, data, tex, terrain) {
   /* ---------- 材质 ---------- */
   const grassMap = tiled(tex.grass, 6);
   const grassNor = tiled(tex.grassN, 6);
-  const asphaltMap = tiled(tex.asphalt, 5);
-  const asphaltNor = tiled(tex.asphaltN, 5);
-  const paverMap = tiled(tex.paver, 3.5);
-  const paverNor = tiled(tex.paverN, 3.5);
+  // 2K 沥青：一格 6.5m，颗粒尺度接近真实路面；带粗糙度贴图，湿/干反光不一样
+  const asphaltMap = tiled(tex.asphalt, 6.5);
+  const asphaltNor = tiled(tex.asphaltN, 6.5);
+  // 2K 地砖：一格 3.2m，砖缝尺度接近人行道常见的 30cm 方砖
+  const paverMap = tiled(tex.paver, 3.2);
+  const paverNor = tiled(tex.paverN, 3.2);
   const roofMap = tiled(tex.roof, 4);
 
   // 花江校区图书馆：用户提供门口照片里有一整面弧形玻璃幕墙
@@ -839,12 +841,16 @@ export function buildWorld(scene, data, tex, terrain) {
     roughness: 0.96, metalness: 0,
   });
   const matAsphalt = new THREE.MeshStandardMaterial({
-    map: asphaltMap, normalMap: asphaltNor, normalScale: new THREE.Vector2(0.9, 0.9),
-    roughness: 0.88, metalness: 0,
+    map: asphaltMap, normalMap: asphaltNor, normalScale: new THREE.Vector2(1.15, 1.15),
+    roughness: 0.82, metalness: 0.02,
+    roughnessMap: tex.asphaltR ? tiled(tex.asphaltR, 6.5) : null,
+    envMapIntensity: 0.6,
   });
   const matPaver = new THREE.MeshStandardMaterial({
-    map: paverMap, normalMap: paverNor, normalScale: new THREE.Vector2(0.8, 0.8),
-    color: 0xe8e4dc, roughness: 0.92, metalness: 0,
+    map: paverMap, normalMap: paverNor, normalScale: new THREE.Vector2(1.0, 1.0),
+    color: 0xe9e6df, roughness: 0.9, metalness: 0.02,
+    roughnessMap: tex.paverR ? tiled(tex.paverR, 3.2) : null,
+    envMapIntensity: 0.5,
   });
   const matMark = new THREE.MeshStandardMaterial({ color: 0xd8d2be, roughness: 0.7, metalness: 0 });
   const matWater = new THREE.MeshStandardMaterial({
@@ -1142,8 +1148,11 @@ export function buildWorld(scene, data, tex, terrain) {
     const target = wallBuilderFor(facadeId);
     bd.__facade = facadeId;
     // 贴图会带自己的颜色，顶点色只做轻微区分
-    const base = new THREE.Color(bd.c).lerp(WHITE, 0.72);
-    const roofCol = base.clone().multiplyScalar(0.62);
+    // 桂电的楼多是米白/浅灰外墙 + 灰蓝屋面，这里统一往这个色调上靠
+    const base = new THREE.Color(bd.c).lerp(new THREE.Color('#e6e2d8'), 0.55);
+    const roofCol = isDorm
+      ? new THREE.Color('#8d8578')
+      : new THREE.Color('#7d8894');
 
     // 楼基高度：取轮廓上一个最低点再往下 1.2m，坡地上也不会露缝
     let baseY = 0;

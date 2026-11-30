@@ -154,13 +154,21 @@ export async function loadTextures(renderer, presets = null) {
   const L = new THREE.TextureLoader();
   L.setCrossOrigin('anonymous');
 
-  const [grass, grassN, asphalt, asphaltN, paver, paverN, plaster, wallC, roof] = await Promise.all([
+  // 2K 贴图优先；文件缺失时自动退回 512 的老图，不会白屏
+  const pick2k = async (preferred, fallback, srgb) => {
+    try { return await load(L, preferred, srgb); }
+    catch (e) { return load(L, fallback, srgb); }
+  };
+
+  const [grass, grassN, asphalt, asphaltN, asphaltR, paver, paverN, paverR, plaster, wallC, roof] = await Promise.all([
     load(L, 'grass-diff.jpg', true),
     load(L, 'grass-nor.jpg', false),
-    load(L, 'asphalt_02-diff.jpg', true),
-    load(L, 'asphalt_02-nor.jpg', false),
-    load(L, 'concrete_tiles_02-diff.jpg', true),
-    load(L, 'concrete_tiles_02-nor.jpg', false),
+    pick2k('road-asphalt-2k.jpg', 'asphalt_02-diff.jpg', true),
+    pick2k('road-asphalt-2k-nor.jpg', 'asphalt_02-nor.jpg', false),
+    pick2k('road-asphalt-2k-rough.jpg', 'asphalt_02-diff.jpg', false),
+    pick2k('pave-tile-2k.jpg', 'concrete_tiles_02-diff.jpg', true),
+    pick2k('pave-tile-2k-nor.jpg', 'concrete_tiles_02-nor.jpg', false),
+    pick2k('pave-tile-2k-rough.jpg', 'concrete_tiles_02-diff.jpg', false),
     load(L, 'grey_plaster_02-diff.jpg', true),
     load(L, 'concrete_wall_001-diff.jpg', true),
     load(L, 'gravel_floor_02-diff.jpg', true),
@@ -196,5 +204,5 @@ export async function loadTextures(renderer, presets = null) {
   const facadeA = facades.facadeA || facades[ids[0]];
   const facadeB = facades.facadeB || facadeA;
 
-  return { grass, grassN, asphalt, asphaltN, paver, paverN, roof, facadeA, facadeB, facades };
+  return { grass, grassN, asphalt, asphaltN, asphaltR, paver, paverN, paverR, roof, facadeA, facadeB, facades };
 }
