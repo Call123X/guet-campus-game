@@ -1,0 +1,21 @@
+# 开发：把源代码目录挂到容器，改地图 JSON/贴图/前端代码后刷新浏览器即可
+services:
+  guet-dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: guet-campus-game:dev
+    container_name: guet-campus-game-dev
+    restart: unless-stopped
+    ports:
+      - "8123:8123"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8123
+      TICK: 15
+      AOI: 140
+      MAX_PLAYERS: 100
+    volumes:
+      - .:/app
+      - /app/node_modules
+    command: ["node", "server/index.mjs"]

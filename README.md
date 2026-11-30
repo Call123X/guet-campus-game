@@ -21,17 +21,198 @@
 现在页面自己也会报错：模块加载失败或者 25 秒还没起来，会直接把原因写在加载界面上，
 不会再无声地干等。
 
-## 跑起来
+## 地图编辑器
 
-ES Module 不能用 `file://` 直接打开，需要一个本地静态服务：
+打开 **http://127.0.0.1:8123/editor.html**（服务要先起来）。
 
-```bash
-cd guet-campus-game
-python3 -m http.server 8123
-# 然后浏览器打开 http://127.0.0.1:8123/
+改完点「保存到磁盘」，游戏刷新页面就能看到。
+
+### 能做什么
+
+| 操作 | 怎么用 |
+| --- | --- |
+| 选中 | 单击对象；左侧列表也能搜名字直接跳过去 |
+| 改属性 | 右侧面板改名称、类型、高度、宽度、层数 |
+| 拖动 | 拖整栋楼；拖蓝色小方块改单个顶点 |
+| 画路 | 按 `R`，逐点点击，双击或回车结束 |
+| 画区块 | 按 `P`，右侧下拉选「建筑/水面/地块/球场」 |
+| 放标注 | 按 `L`，点一下放一个 |
+| 删除 | 选中后按 `Delete`；属性面板也有「删除」 |
+| 复制 | 属性面板「复制一份」 |
+| 撤销 / 重做 | `Cmd+Z` / `Cmd+Shift+Z`（保留 40 步） |
+| 平移 / 缩放 | 右键或空格拖拽平移；滚轮缩放（以光标为中心） |
+| 全图 | `F` |
+| 保存 | `Cmd+S` 或右下角按钮 |
+| 历史备份 | 右下角「备份」，点一条就能恢复 |
+
+### 安全措施
+
+- 保存前先做**结构校验**（多边形点数、坐标是否合法），不合法直接拒绝，不会写坏文件
+- 每次保存都把旧文件复制到 `data/backups/campus-时间戳.json`，保留最近 40 份
+- 写入用**临时文件 + rename**，不会出现写一半断电导致 JSON 损坏
+- 恢复也只允许 `data/backups/` 里的时间戳文件名，防路径穿越
+
+### 接口
+
+```
+GET  /api/campus            读当前数据
+POST /api/campus            保存（JSON body 就是整个 campus.json）
+GET  /api/backups           备份列表
+POST /api/restore           恢复 {"name": "campus-20261130-003139.json"}
 ```
 
-macOS 也可以双击 `start.command`（会自动起服务并打开浏览器）。
+> 这些接口没有鉴权，只在本地用。要放到公网记得加密码，否则别人能改你的数据。
+
+## 贴图管理
+
+打开 **http://127.0.0.1:8123/textures.html**。
+
+贴图分两类，一类的确方便，另一类不行，得说清楚：
+
+### 文件贴图 · 可以直接换（`assets/tex/`）
+
+| 文件 | 用在哪 |
+| --- | --- |
+| `grass-diff.jpg` / `grass-nor.jpg` | 草地、地形 |
+| `asphalt_02-diff.jpg` / `-nor.jpg` | 沥青路面 |
+| `concrete_tiles_02-diff.jpg` / `-nor.jpg` | 人行道、路缘石、台阶 |
+| `grey_plaster_02-diff.jpg` | 教学楼立面底图 |
+| `concrete_wall_001-diff.jpg` | 宿舍立面底图 |
+| `gravel_floor_02-diff.jpg` | 屋顶 / 碎石地 |
+
+在页面上点「替换」选一张图就行，**旧图自动备份**，还能在页面底部一键恢复。
+
+### 针对单个地方指定贴图
+
+建筑可以**一栋一栋**指定立面。在编辑器的属性面板里有个「立面样式」下拉：
+
+```
+自动（按类型）      ← 宿舍自动用 facadeB，其余 facadeA
+公共教学楼（灰泥大窗）
+宿舍（浅色窄窗）
+实验楼（小窗密排）
+老校舍（粗糙混凝土）
+```
+
+选完保存，游戏里那栋楼就换成对应立面。数据上只是给建筑加一个字段：
+
+```json
+{ "n": "第一教学楼", "tex": "lab", ... }
+```
+
+没这个字段就走默认规则，**不影响任何现有建筑**。
+
+#### 加一套新立面
+
+编辑 `data/facades.json`，加一条就行，不用改代码：
+
+```json
+{
+  "id": "brick",
+  "label": "红砖楼",
+  "wall": "brick-diff.jpg",        // assets/tex/ 里的文件名
+  "tint": "#c8a48a",               // 墙面色调
+  "tintAlpha": 0.3,
+  "frame": "#b0a394",              // 窗框
+  "mullion": "#8a7f72",            // 窗中挺
+  "transom": true,                 // 有没有横挺
+  "wx0": 0.2, "wx1": 0.8,          // 窗户占一格的横向范围
+  "wy0": 0.25, "wy1": 0.72         // 纵向范围
+}
+```
+
+新图丢进 `assets/tex/`，重启后编辑器下拉里就有这一项。
+
+### 程序化贴图 · 不能换文件
+
+这些是代码在运行时画出来的，没有图片文件可替换：
+
+| 贴图 | 位置 |
+| --- | --- |
+| 建筑立面（窗户/玻璃反光/夜景） | `src/textures.js` → `facade()` |
+| 店招图集 | `src/world.js` → 招牌块 |
+| 树叶 | `src/world.js` |
+| 木栈道木板 | `src/world.js` → `buildBoardwalks()` |
+| 角色衣服 | `src/player.js` |
+| 名字牌 / 地标牌子 / 校车字 | `hud.js` / `landmarks.js` / `shuttle.js` |
+
+页面上每一张都列了「改哪个函数、调哪些参数」，按那个去找就行。
+
+### 接口
+
+```
+GET  /api/textures                       列出 assets/tex/ 里的图
+POST /api/texture?name=grass-diff.jpg    上传替换（body 是二进制图片）
+GET  /api/texture-backups                备份列表
+POST /api/texture-restore                恢复 {"name":"tex-20261130-073615-grass-diff.jpg"}
+```
+
+限制：只接受 `jpg/png/webp`，单文件 24MB 以内，文件名必须是纯文件名（`../` 之类会被拒绝）。
+
+## 跑起来
+
+### 直接运行（最简单）
+
+ES Module 不能用 `file://` 直接打开，需要本地服务：
+
+```bash
+node server/index.mjs
+# 浏览器打开 http://127.0.0.1:8123/
+```
+
+macOS 也可以双击 `start.command`。
+
+### Docker 生产部署
+
+项目已经有 `Dockerfile` 和 `docker-compose.yml`，不需要安装 Node 依赖：
+
+```bash
+docker build -t guet-campus-game .
+docker run -d --name guet-campus-game --restart unless-stopped \
+  -p 8123:8123 \
+  -e MAX_PLAYERS=100 -e TICK=15 -e AOI=140 \
+  guet-campus-game
+```
+
+打开 `http://你的服务器IP:8123/`。WebSocket 和静态文件走同一个端口，反向代理时只需要转发 8123。
+
+如果机器安装了 Compose 插件，也可以：
+
+```bash
+docker compose up -d --build
+```
+
+### Docker 开发模式（推荐改地图时用）
+
+```bash
+docker compose -f docker-compose.dev.yml up --build
+```
+
+这个模式把整个项目目录挂载到 `/app`：
+
+1. 修改 `data/campus.json`、`src/*.js`、贴图或模型
+2. 浏览器强制刷新（`Cmd/Ctrl + Shift + R`）
+3. 不用重新构建镜像
+
+地图原始数据重新生成：
+
+```bash
+./update-map.sh
+# 或者：python3 tools/build_data.py
+docker compose -f docker-compose.dev.yml restart guet-dev
+```
+
+### 地图修改建议
+
+- **只改建筑/道路/花圃位置**：改 `data/campus.json`，刷新即可
+- **重新从 OSM 数据生成**：先替换 `data/wide_osm.json`，运行 `./update-map.sh`
+- **改花圃规则**：改 `tools/build_data.py`，运行 `./update-map.sh`
+- **改花圃外观/碰撞**：改 `src/world.js` 和 `src/heights.js`，刷新页面即可
+- **改角色/衣服/头身比**：改 `src/appearance.js` 或替换 `assets/avatar/q/` 下的模型
+- **生产发布**：`docker compose up -d --build`
+
+注意：开发模式的挂载能让容器看到文件变化，但这个项目没有 HMR；修改普通 JS 后仍需刷新浏览器。
+生产模式要让修改生效，必须重新 `docker compose up -d --build`。
 
 ## 操作
 
@@ -354,6 +535,15 @@ const store = new SaveStore(remoteAdapter);  // 以后接登录，换成 fetch('
    图书馆用金色描边突出；南门牌坊按示意图挪到了 (270, 820)。
 
 大地图（`M`）现在可以**拖动平移**：按住拖即是，双击或按 `R` 回到自己身上；滚轮 / `+` `-` 缩放不变。
+
+大地图会**把所有点位名称都标出来**（教学楼、宿舍、食堂、校门、广场、球场、桥、村名……），
+默认视野 2000m，正好装下整个校区：
+
+- 每个点位先画一个黄点，再在附近放名字，按“校门 > 图书馆 > 广场 > 建筑 > 球场 > 村名”的优先级排位
+- 同一位置最多尝试 5 个候选点（上、下、再远一点），尽量不重叠；实在挤不下也会照常显示，不省略名称
+- 字号随地图尺寸缩放（680px 用 11px，缩到 320px 降到 9px）
+- 标题右侧实时显示“视野 XXXX m · 图上 N 个点位”
+- 小地图仍然只显示最近的几个名字，避免糊成一片
 
 ![校园地图](docs/map.png)
 

@@ -1,0 +1,20 @@
+# 生产：代码和地图打进镜像，重建后发布
+services:
+  guet:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: guet-campus-game:latest
+    container_name: guet-campus-game
+    restart: unless-stopped
+    ports:
+      - "8123:8123"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8123
+      TICK: 15
+      AOI: 140
+      MAX_PLAYERS: 100
+
+# 开发时不要用这个文件，使用：
+# docker compose -f docker-compose.dev.yml up --build

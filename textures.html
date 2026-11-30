@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>花江校区 · 贴图管理</title>
+<style>
+  :root {
+    --bg:#12151a; --panel:#1a1f27; --panel2:#222834; --line:#2e3644;
+    --fg:#dfe6f0; --dim:#8b98ab; --accent:#4cc2ff; --ok:#7ed08a; --danger:#ff6b6b; --warn:#ffb27a;
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+    font:13px/1.55 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif; }
+  header { padding:16px 22px 12px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:14px; }
+  header h1 { margin:0; font-size:15px; letter-spacing:.5px; }
+  header small { color:var(--dim); }
+  header a { color:var(--accent); text-decoration:none; font-size:12px; margin-left:auto; }
+  header a:hover { text-decoration:underline; }
+
+  main { padding:18px 22px 60px; max-width:1500px; }
+  h2 { font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.8px;
+       margin:26px 0 10px; font-weight:600; }
+  h2:first-child { margin-top:0; }
+
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:14px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:9px;
+          overflow:hidden; display:flex; flex-direction:column; }
+  .thumb { height:130px; background:#0b0e12; display:flex; align-items:center; justify-content:center;
+           overflow:hidden; position:relative; }
+  .thumb img { width:100%; height:100%; object-fit:cover; display:block; image-rendering:auto; }
+  .thumb .tag { position:absolute; left:8px; top:8px; font-size:10px; padding:2px 6px;
+                border-radius:4px; background:rgba(0,0,0,.6); color:#cfd8e3; }
+  .meta { padding:9px 11px 11px; display:flex; flex-direction:column; gap:3px; }
+  .meta .nm { font-size:12px; word-break:break-all; }
+  .meta .use { color:var(--dim); font-size:11px; }
+  .meta .sz { color:#66738a; font-size:10.5px; }
+  .actions { display:flex; gap:6px; padding:0 11px 11px; }
+  .actions button { flex:1; padding:5px; border-radius:5px; font:inherit; font-size:11.5px;
+    cursor:pointer; border:1px solid var(--line); background:var(--panel2); color:var(--fg); }
+  .actions button:hover { background:#2b3342; }
+  .actions button.primary { background:#1d6f9c; border-color:transparent; color:#eaf7ff; }
+  .actions button.primary:hover { background:#2386bb; }
+
+  /* 程序化贴图 */
+  .proc { background:var(--panel); border:1px solid var(--line); border-radius:9px; padding:12px 14px; }
+  .proc .t { font-size:12.5px; margin-bottom:4px; }
+  .proc .d { color:var(--dim); font-size:11.5px; }
+  .proc code { background:#0e1116; padding:1px 5px; border-radius:3px; color:#9fdcff; font-size:11px; }
+  .proclist { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:12px; }
+
+  #status { position:fixed; left:50%; bottom:22px; transform:translateX(-50%);
+    background:#1a1f27; border:1px solid var(--line); border-radius:8px; padding:9px 16px;
+    font-size:12px; opacity:0; transition:opacity .2s; pointer-events:none; max-width:80vw; }
+  #status.on { opacity:1; }
+  #status.ok { border-color:#2f6b4a; color:var(--ok); }
+  #status.err { border-color:#7a3030; color:var(--danger); }
+
+  #bkPanel { margin-top:14px; }
+  .bk { display:flex; align-items:center; gap:10px; padding:6px 10px; border-radius:5px;
+        background:var(--panel); border:1px solid var(--line); margin-bottom:5px; font-size:11.5px; }
+  .bk .n { color:var(--dim); flex:1; word-break:break-all; }
+  .bk button { padding:3px 9px; border-radius:4px; border:1px solid var(--line);
+               background:var(--panel2); color:var(--fg); font:inherit; font-size:11px; cursor:pointer; }
+  .bk button:hover { background:#2b3342; }
+  input[type=file] { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>贴图管理</h1>
+  <small>点「替换」选一张新图，自动备份旧图；游戏刷新即生效</small>
+  <a href="./index.html">← 返回游戏</a>
+</header>
+
+<main>
+  <h2>文件贴图 · assets/tex/（可直接替换）</h2>
+  <div class="grid" id="grid"></div>
+
+  <h2>程序化贴图（代码画的，不能直接换文件）</h2>
+  <div class="proclist" id="proc"></div>
+
+  <h2>历史备份</h2>
+  <div id="bkPanel"><div style="color:#8b98ab;font-size:12px">加载中…</div></div>
+</main>
+
+<div id="status"></div>
+<input type="file" id="filePick" accept="image/jpeg,image/png,image/webp" />
+
+<script type="module" src="./src/texedit.js"></script>
+</body>
+</html>

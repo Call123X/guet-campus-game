@@ -180,11 +180,12 @@ function resample(pts, maxLen = 7) {
   return out;
 }
 
-function addRibbon(b, pts0, w, y, col, uvScale, shade) {
+function addRibbon(b, pts0, w, y, col, uvScale, shade, skip) {
   const pts = resample(pts0, 4);
   const quads = ribbonQuads(pts, w);
   for (const q of quads) {
     const [a, bb, c, d] = q;
+    if (skip && skip((a[0] + c[0]) / 2, (a[1] + c[1]) / 2)) continue;
     // a、d 在左侧（+法向），bb、c 在右侧
     const ca = shade ? col.clone().multiplyScalar(roadShade(1, a[0], a[1])) : col;
     const cb = shade ? col.clone().multiplyScalar(roadShade(-1, bb[0], bb[1])) : col;
@@ -851,14 +852,17 @@ export function buildWorld(scene, data, tex, terrain) {
   const matRoof = new THREE.MeshStandardMaterial({
     map: roofMap, vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide,
   });
-  const matWallA = new THREE.MeshStandardMaterial({
-    map: tex.facadeA.day, vertexColors: true, roughness: 0.82, metalness: 0,
-    emissive: 0xffffff, emissiveMap: tex.facadeA.night, emissiveIntensity: 0, side: THREE.DoubleSide,
-  });
-  const matWallB = new THREE.MeshStandardMaterial({
-    map: tex.facadeB.day, vertexColors: true, roughness: 0.86, metalness: 0,
-    emissive: 0xffffff, emissiveMap: tex.facadeB.night, emissiveIntensity: 0, side: THREE.DoubleSide,
-  });
+  // 立面材质：每个预设一份，建筑可以单独指定用哪套
+  const wallMaterials = new Map();
+  const facades = tex.facades || { facadeA: tex.facadeA, facadeB: tex.facadeB };
+  for (const [id, f] of Object.entries(facades)) {
+    wallMaterials.set(id, new THREE.MeshStandardMaterial({
+      map: f.day, vertexColors: true, roughness: 0.84, metalness: 0,
+      emissive: 0xffffff, emissiveMap: f.night, emissiveIntensity: 0, side: THREE.DoubleSide,
+    }));
+  }
+  const DEFAULT_FACADE_A = wallMaterials.has('facadeA') ? 'facadeA' : [...wallMaterials.keys()][0];
+  const DEFAULT_FACADE_B = wallMaterials.has('facadeB') ? 'facadeB' : DEFAULT_FACADE_A;
 
   /* ---------- 地形 ---------- */
   if (terrain) {
@@ -985,6 +989,32 @@ export function buildWorld(scene, data, tex, terrain) {
   const stepB = new GeoBuilder();
   const CURB_Y = 0.22;          // 人行道比路面高 16cm
 
+  // 有桥面的水面：湖里的那段路不再画（桥已经架在上面了），
+  // 否则透过半透明的湖水能看见"水下还有一条路"。
+  const deckLakes = [];
+  for (const w of data.water) {
+    if (!w.deck) continue;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [x, z] of w.p) {
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+    }
+    deckLakes.push({ p: w.p, minX, maxX, minZ, maxZ, holes: w.holes || null });
+  }
+  const overWater = (x, z) => {
+    for (const d of deckLakes) {
+      if (x < d.minX || x > d.maxX || z < d.minZ || z > d.maxZ) continue;
+      if (!pointInPoly(x, z, d.p)) continue;
+      if (d.holes) {
+        let hole = false;
+        for (const h of d.holes) if (pointInPoly(x, z, h)) { hole = true; break; }
+        if (hole) continue;
+      }
+      return true;
+    }
+    return false;
+  };
+
   for (const r of data.roads) {
     if (r.k === 'river') { addRibbon(waterPoly, r.p, r.w, 0.10, new THREE.Color('#ffffff'), 1 / 8); continue; }
 
@@ -997,14 +1027,14 @@ export function buildWorld(scene, data, tex, terrain) {
         const SW = 1.7;                                  // 人行道宽 1.7m
         for (const side of [-1, 1]) {
           const off = offsetPolyline(r.p, side * (r.w / 2 + SW / 2));
-          addRibbon(paverB, off, SW, CURB_Y, WALK, 1 / 3.5);       // 两侧的人行道
+          addRibbon(paverB, off, SW, CURB_Y, WALK, 1 / 3.5, null, overWater);       // 两侧的人行道
           addCurb(curbB, offsetPolyline(r.p, side * (r.w / 2)), 0.06, 0, CURB_Y, WALK, 1 / 3.5); // 靠路那侧的缘石
         }
       }
-      addRibbon(asphaltB, r.p, r.w, 0.09, WALK, 1 / 5, true);        // 沥青略高于草地，带车辙明暗
+      addRibbon(asphaltB, r.p, r.w, 0.09, WALK, 1 / 5, true, overWater);   // 沥青略高于草地，带车辙明暗
       if (r.w >= 7) addDashes(markB, r.p, 0.13, WALK);
     } else {
-      addRibbon(paverB, r.p, Math.max(r.w, 1.6), 0.18, WALK, 1 / 3.5);  // 步道略高于草地
+      addRibbon(paverB, r.p, Math.max(r.w, 1.6), 0.18, WALK, 1 / 3.5, null, overWater);  // 步道略高于草地
       addCurb(curbB, r.p, Math.max(r.w, 1.6), 0, 0.18, WALK, 1 / 3.5);
     }
   }
@@ -1073,8 +1103,13 @@ export function buildWorld(scene, data, tex, terrain) {
   group.add(waterMesh);
 
   /* ---------- 建筑 ---------- */
-  const wallA = new GeoBuilder();   // 教学 / 公共
-  const wallB = new GeoBuilder();   // 宿舍 / 公寓
+  // 每套立面一个 builder，最后各自合成一个 mesh
+  const wallBuilders = new Map();
+  const wallBuilderFor = (id) => {
+    let b = wallBuilders.get(id);
+    if (!b) { b = new GeoBuilder(); wallBuilders.set(id, b); }
+    return b;
+  };
   const roofB = new GeoBuilder();
   const signB = new GeoBuilder();
   const doorB = new GeoBuilder();
@@ -1097,7 +1132,12 @@ export function buildWorld(scene, data, tex, terrain) {
     const floors = Math.max(1, bd.f || Math.round(h / 3.3));
     const floorH = h / floors;
     const isDorm = DORM.has(bd.k);
-    const target = isDorm ? wallB : wallA;
+    // 这栋楼用哪套立面：自己指定 > 按类型默认
+    const facadeId = (bd.tex && wallMaterials.has(bd.tex))
+      ? bd.tex
+      : (isDorm ? DEFAULT_FACADE_B : DEFAULT_FACADE_A);
+    const target = wallBuilderFor(facadeId);
+    bd.__facade = facadeId;
     // 贴图会带自己的颜色，顶点色只做轻微区分
     const base = new THREE.Color(bd.c).lerp(WHITE, 0.72);
     const roofCol = base.clone().multiplyScalar(0.62);
@@ -1216,13 +1256,18 @@ export function buildWorld(scene, data, tex, terrain) {
     }
   }
 
-  const wallsA = new THREE.Mesh(wallA.build(), matWallA);
-  const wallsB = new THREE.Mesh(wallB.build(), matWallB);
-  for (const m of [wallsA, wallsB]) {
+  const wallMeshes = [];
+  for (const [id, b] of wallBuilders) {
+    const geo = b.build();
+    if (!geo) continue;
+    const m = new THREE.Mesh(geo, wallMaterials.get(id));
+    m.name = 'walls:' + id;
+    wallMeshes.push(m);
+    group.add(m);
+  }
+  for (const m of wallMeshes) {
     m.castShadow = true;
     m.receiveShadow = true;
-    m.name = 'walls';
-    group.add(m);
   }
   if (doorB.p.length) {
     const doors = new THREE.Mesh(doorB.build(), new THREE.MeshStandardMaterial({
@@ -1497,8 +1542,9 @@ export function buildWorld(scene, data, tex, terrain) {
     waterAreas,
     decks: bw.decks,
     rivers,
-    walls: wallsA,
-    wallMats: [matWallA, matWallB, matSign],
+    walls: wallMeshes,
+    wallMats: [...wallMaterials.values(), matSign],
+    wallMaterials,
     bikes: bikesData,
     campus,
     treeCount: treeSpots.length,

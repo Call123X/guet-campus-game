@@ -30,7 +30,13 @@ function drawCover(g, img, S) {
  * 用真实墙面照片 + 程序化窗户合成一张"一层楼×3.6m"的立面贴图。
  * UV 约定：u = 沿墙累计长度 / 3.6，v = 楼层数，所以一格 = 一扇窗。
  */
-function facade(wallTex, opt) {
+const FACADE_DEFAULTS = {
+  tint: '#d8dde2', tintAlpha: 0.2, frame: '#b4b0a6', mullion: '#8a877f',
+  transom: false, wx0: 0.2, wx1: 0.8, wy0: 0.24, wy1: 0.74,
+};
+
+function facade(wallTex, rawOpt) {
+  const opt = { ...FACADE_DEFAULTS, ...rawOpt };
   const S = 512;
   const day = document.createElement('canvas');
   day.width = day.height = S;
@@ -127,7 +133,23 @@ function facade(wallTex, opt) {
   return { day: dayTex, night: nightTex };
 }
 
-export async function loadTextures(renderer) {
+/** 读取 data/facades.json 里的立面预设；失败就用内置两套 */
+export async function loadFacadePresets() {
+  const fallback = [
+    { id: 'facadeA', label: '公共教学楼', wall: 'grey_plaster_02-diff.jpg' },
+    { id: 'facadeB', label: '宿舍', wall: 'concrete_wall_001-diff.jpg' },
+  ];
+  try {
+    const r = await fetch('./data/facades.json?v=' + Date.now());
+    const j = await r.json();
+    const list = Array.isArray(j.presets) ? j.presets.filter((x) => x && x.id) : [];
+    return list.length ? list : fallback;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+export async function loadTextures(renderer, presets = null) {
   _aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const L = new THREE.TextureLoader();
   L.setCrossOrigin('anonymous');
@@ -144,15 +166,35 @@ export async function loadTextures(renderer) {
     load(L, 'gravel_floor_02-diff.jpg', true),
   ]);
 
-  // 两种立面：公共教学类（灰泥、大窗、有横挺）/ 宿舍类（浅色涂料、窄窗）
-  const facadeA = facade(plaster, {
-    tint: '#cfd6da', tintAlpha: 0.18, frame: '#b9b5ab', mullion: '#8d8a82', transom: true,
-    wx0: 0.18, wx1: 0.82, wy0: 0.24, wy1: 0.74,
-  });
-  const facadeB = facade(wallC, {
-    tint: '#e6d3b4', tintAlpha: 0.28, frame: '#c8c2b4', mullion: '#9a948a', transom: false,
-    wx0: 0.26, wx1: 0.74, wy0: 0.26, wy1: 0.72,
-  });
+  // 立面预设：由 data/facades.json 定义；没有文件时用内置两套
+  const list = presets && presets.length ? presets : [
+    { id: 'facadeA', label: '公共教学楼', wall: 'grey_plaster_02-diff.jpg', tint: '#cfd6da',
+      tintAlpha: 0.18, frame: '#b9b5ab', mullion: '#8d8a82', transom: true,
+      wx0: 0.18, wx1: 0.82, wy0: 0.24, wy1: 0.74 },
+    { id: 'facadeB', label: '宿舍', wall: 'concrete_wall_001-diff.jpg', tint: '#e6d3b4',
+      tintAlpha: 0.28, frame: '#c8c2b4', mullion: '#9a948a', transom: false,
+      wx0: 0.26, wx1: 0.74, wy0: 0.26, wy1: 0.72 },
+  ];
 
-  return { grass, grassN, asphalt, asphaltN, paver, paverN, roof, facadeA, facadeB };
+  // 每个预设用到的墙面图去重加载
+  const wallFiles = [...new Set(list.map((p2) => p2.wall).filter(Boolean))];
+  const wallTextures = {};
+  await Promise.all(wallFiles.map(async (f) => {
+    try { wallTextures[f] = await load(L, f, true); }
+    catch (e) { wallTextures[f] = plaster; }
+  }));
+
+  const facades = {};
+  for (const p2 of list) {
+    if (!p2.id) continue;
+    const wallTex = wallTextures[p2.wall] || plaster;
+    facades[p2.id] = facade(wallTex, p2);
+    facades[p2.id].label = p2.label || p2.id;
+  }
+
+  const ids = Object.keys(facades);
+  const facadeA = facades.facadeA || facades[ids[0]];
+  const facadeB = facades.facadeB || facadeA;
+
+  return { grass, grassN, asphalt, asphaltN, paver, paverN, roof, facadeA, facadeB, facades };
 }

@@ -10,7 +10,7 @@ import { SaveStore, localAdapter, emptyState } from './save.js';
 import { buildLandmarks } from './landmarks.js';
 import { Player, ThirdPersonCamera, CollisionGrid } from './player.js';
 import { makeSky, buildMinimapCanvas, Minimap, LabelLayer } from './hud.js';
-import { loadTextures } from './textures.js';
+import { loadTextures, loadFacadePresets } from './textures.js';
 import { VEHICLE_TYPES } from './vehicles.js';
 import { loadRig } from './rig.js';
 import { SkeletalAvatar, loadClipAvatar } from './avatar.js';
@@ -643,7 +643,9 @@ async function boot() {
   if (!res.ok) throw new Error('数据加载失败 HTTP ' + res.status);
   data = await res.json();
   txt.textContent = '正在加载贴图…';
-  const tex = await loadTextures(renderer);
+  let facadePresets = null;
+  try { facadePresets = await loadFacadePresets(); } catch (e) { /* 用内置 */ }
+  const tex = await loadTextures(renderer, facadePresets);
   textures = tex;
 
   txt.textContent = '正在加载地形…';
@@ -699,7 +701,10 @@ async function boot() {
 
   const mapCanvas = buildMinimapCanvas(data);
   minimap = new Minimap(document.getElementById('minimap'), mapCanvas, { range: 260, min: 60, max: 700, labels: data.labels });
-  bigmap = new Minimap(document.getElementById('bigmap'), mapCanvas, { range: 1500, min: 60, max: 2400, labels: data.labels, pannable: true });
+  // 大地图默认把整个校区装进来（校区对角线约 1.9km），并且把所有点位名称都标出来
+  bigmap = new Minimap(document.getElementById('bigmap'), mapCanvas, {
+    range: 2000, min: 60, max: 2400, labels: data.labels, pannable: true, allLabels: true,
+  });
   labels = new LabelLayer(scene, data.labels);
 
   updateStats();
@@ -1272,11 +1277,18 @@ document.getElementById('lookPanel')?.addEventListener('click', e => {
 /* ------------------------------------------------------------ 大地图 */
 const mapInfoEl = document.getElementById('mapInfo');
 function mapOpen() { return document.body.classList.contains('map-open'); }
+let _lastLabelN = -1, _lastLabelR = -1;
+
+function updateMapInfo() {
+  if (!bigmap) return;
+  const n = bigmap._labelCount || 0;
+  mapInfoEl.textContent = `视野 ${Math.round(bigmap.range)} m · 图上 ${n} 个点位`;
+}
 
 function zoomMap(factor) {
   if (!bigmap) return;
   bigmap.zoom(factor);
-  mapInfoEl.textContent = '视野 ' + Math.round(bigmap.range) + ' m';
+  updateMapInfo();
 }
 
 function toggleBigMap(force) {
@@ -1286,7 +1298,7 @@ function toggleBigMap(force) {
   if (open) {
     document.exitPointerLock?.();
     bigmap.resize();
-    mapInfoEl.textContent = '视野 ' + Math.round(bigmap.range) + ' m';
+    updateMapInfo();
   }
 }
 
@@ -1421,7 +1433,18 @@ function animate() {
       }
       if (interior) minimap?.drawIndoor(interior.name);
       else minimap?.draw(player, camCtl.yaw);
-      if (mapOpen()) bigmap?.draw(player, camCtl.yaw);
+      if (mapOpen()) {
+        bigmap?.draw(player, camCtl.yaw);
+        // 点位数量变了才更新标题，避免每帧写 DOM
+        if (bigmap) {
+          const n = bigmap._labelCount;
+          const r = Math.round(bigmap.range);
+          if (n !== _lastLabelN || r !== _lastLabelR) {
+            _lastLabelN = n; _lastLabelR = r;
+            updateMapInfo();
+          }
+        }
+      }
     }
     // 太阳跟着观察点走，保证阴影贴图总覆盖眼前这块
     const fx = (started && !FREE) ? player.pos.x : camera.position.x;

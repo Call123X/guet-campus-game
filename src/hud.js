@@ -135,10 +135,14 @@ export function buildMinimapCanvas(data, size = 2048) {
 
 /* --------------------------------------------------------- 地图控件 */
 export class Minimap {
-  constructor(el, mapData, { range = 200, min = 40, max = 1600, labels = [], pannable = false } = {}) {
+  constructor(el, mapData, { range = 200, min = 40, max = 1600, labels = [], pannable = false, allLabels = false } = {}) {
     this.el = el;
     this.labels = labels;
     this.pannable = pannable;
+    // 大地图打开时要求把所有点位的名字都标出来，小地图仍然只标最近的几个
+    this.allLabels = allLabels;
+    this._labelCount = 0;
+    this._textWidths = new Map();
     this.pan = { x: 0, z: 0 };
     this.ctx = el.getContext('2d');
     this.map = mapData;
@@ -264,33 +268,117 @@ export class Minimap {
     ctx.restore();
   }
 
+  /* 标签优先级：校门/图书馆/广场先排，宿舍楼最后 */
+  static labelRank(k) {
+    switch (k) {
+      case 'gate': return 0;
+      case 'library': return 1;
+      case 'square': return 2;
+      case 'statue': case 'stone': return 3;
+      case 'bridge': return 4;
+      case 'park': return 5;
+      case 'pitch': case 'sports': return 6;
+      case 'place': return 8;
+      default: return 7;
+    }
+  }
+
+  textWidth(ctx, text) {
+    const key = ctx.font + '|' + text;
+    let w = this._textWidths.get(key);
+    if (w === undefined) {
+      w = ctx.measureText(text).width;
+      if (this._textWidths.size > 600) this._textWidths.clear();
+      this._textWidths.set(key, w);
+    }
+    return w;
+  }
+
   drawLabels(ctx, cwx, cwz, W) {
     if (!this.labels || !this.labels.length) return;
     const half = this.range / 2;
     const px = W / 2, py = this.h / 2;
     const show = [];
     for (const l of this.labels) {
-      if (!l.n || l.n.length < 2) continue;
+      if (!l.n) continue;
       const dx = l.x - cwx, dz = l.z - cwz;
-      if (Math.abs(dx) > half * 0.92 || Math.abs(dz) > half * 0.92) continue;
+      if (Math.abs(dx) > half * 0.94 || Math.abs(dz) > half * 0.94) continue;
       show.push({ l, sx: px + (dx / this.range) * W, sy: py + (dz / this.range) * W, d: dx * dx + dz * dz });
     }
-    if (show.length > 16) {
-      show.sort((a, b) => a.d - b.d);
-      show.length = 16;
+    if (!this.allLabels) {
+      // 小地图：只留最近的 16 个，避免糊成一片
+      if (show.length > 16) {
+        show.sort((a, b) => a.d - b.d);
+        show.length = 16;
+      }
+    } else {
+      // 大地图：全部标出来，按重要性 + 距离排序，先放重要的
+      show.sort((a, b) => {
+        const ra = Minimap.labelRank(a.l.k), rb = Minimap.labelRank(b.l.k);
+        if (ra !== rb) return ra - rb;
+        return a.d - b.d;
+      });
     }
-    const big = this.range < 260;
-    ctx.font = `${big ? 11 : 10}px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif`;
+
+    // 字号跟着地图尺寸走：大地图 680px 用 11px，缩到 320px 时降到 9px，避免糊成一团
+    const fontSize = this.allLabels
+      ? Math.max(9, Math.min(13, Math.round(W / 58)))
+      : (this.range < 260 ? 11 : 10);
+    ctx.font = `600 ${fontSize}px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+
+    // 已占用的矩形，用来做防重叠（只影响摆放位置，不影响"是否显示"）
+    const placed = [];
+    const overlaps = (x0, y0, x1, y1) => {
+      for (const r of placed) {
+        if (x0 < r[2] && x1 > r[0] && y0 < r[3] && y1 > r[1]) return true;
+      }
+      return false;
+    };
+    // 候选位置：正上方优先，再左右、再下方
+    const offs = this.allLabels
+      ? [[0, -11], [0, 11], [0, -21], [0, 21], [0, -31]]
+      : [[0, 0]];
+
+    let drawn = 0;
     for (const s of show) {
       const t = s.l.n;
+      const tw = this.textWidth(ctx, t);
+      const th = fontSize + 2;
+      let bx = s.sx, by = s.sy, found = false;
+      for (const [ox, oy] of offs) {
+        const cx0 = s.sx - tw / 2 + ox, cy0 = s.sy - th / 2 + oy;
+        if (cx0 < 1 || cx0 + tw > W - 1 || cy0 < 1 || cy0 + th > this.h - 1) continue;
+        if (!overlaps(cx0, cy0, cx0 + tw, cy0 + th)) {
+          bx = s.sx + ox; by = s.sy + oy; found = true;
+          placed.push([cx0, cy0, cx0 + tw, cy0 + th]);
+          break;
+        }
+      }
+      if (!found) {
+        // 实在挤不下也要画出来：用户要求大地图上名称一个都不能少
+        bx = s.sx; by = s.sy - 11;
+        placed.push([bx - tw / 2, by - th / 2, bx + tw / 2, by + th / 2]);
+      }
+
+      // 点位小圆点，标在真实位置
+      if (this.allLabels) {
+        ctx.beginPath();
+        ctx.arc(s.sx, s.sy, 1.6, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,209,102,0.85)';
+        ctx.fill();
+      }
+
       ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-      ctx.strokeText(t, s.sx, s.sy);
-      ctx.fillStyle = s.l.k === 'library' ? '#ffd166' : 'rgba(232,240,246,0.92)';
-      ctx.fillText(t, s.sx, s.sy);
+      ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+      ctx.strokeText(t, bx, by);
+      ctx.fillStyle = s.l.k === 'library' ? '#ffd166' : 'rgba(236,243,248,0.95)';
+      ctx.fillText(t, bx, by);
+      drawn++;
     }
+    this._labelCount = drawn;
   }
 
   // 进楼之后小地图换成一张示意图

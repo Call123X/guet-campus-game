@@ -29,9 +29,285 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
+
+/* ------------------------------------------------------------ 地图编辑 API */
+const DATA_DIR = path.join(ROOT, 'data');
+const CAMPUS_FILE = path.join(DATA_DIR, 'campus.json');
+const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+const MAX_BODY = 32 * 1024 * 1024;
+
+function sendJsonRes(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  });
+  res.end(body);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > MAX_BODY) { reject(new Error('body too large')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+/** 只做结构校验，不猜业务含义：路径、数值、必填字段 */
+function validateCampus(d) {
+  const errs = [];
+  if (!d || typeof d !== 'object') return ['不是对象'];
+  if (!d.meta || !Array.isArray(d.meta.campus)) errs.push('meta.campus 缺失');
+  const pointOK = (pt) => Array.isArray(pt) && pt.length >= 2 && isFinite(pt[0]) && isFinite(pt[1]);
+
+  const checkPoly = (arr, name, minPt) => {
+    if (!Array.isArray(arr)) { errs.push(name + ' 不是数组'); return; }
+    arr.forEach((it, i) => {
+      if (!it || !Array.isArray(it.p)) { errs.push(`${name}[${i}].p 缺失`); return; }
+      if (it.p.length < minPt) errs.push(`${name}[${i}] 点数不足 ${minPt}`);
+      for (const pt of it.p) {
+        if (!pointOK(pt)) { errs.push(`${name}[${i}] 有非法坐标`); break; }
+      }
+    });
+  };
+
+  checkPoly(d.buildings, 'buildings', 3);
+  checkPoly(d.roads, 'roads', 2);
+  checkPoly(d.water, 'water', 3);
+  checkPoly(d.ground, 'ground', 3);
+  checkPoly(d.pitches, 'pitches', 3);
+  if (Array.isArray(d.labels)) {
+    d.labels.forEach((l, i) => {
+      if (!isFinite(l.x) || !isFinite(l.z)) errs.push(`labels[${i}] 坐标非法`);
+    });
+  }
+  return errs.slice(0, 20);
+}
+
+function stamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+function atomicWrite(file, text) {
+  const tmp = file + '.tmp-' + process.pid;
+  fs.writeFileSync(tmp, text);
+  fs.renameSync(tmp, file);
+}
+
+function handleApi(req, res, url) {
+  if (url === '/api/campus' && req.method === 'GET') {
+    fs.readFile(CAMPUS_FILE, (e, buf) => {
+      if (e) return sendJsonRes(res, 404, { ok: false, error: 'campus.json 不存在' });
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(buf);
+    });
+    return;
+  }
+
+  if (url === '/api/campus' && req.method === 'POST') {
+    readBody(req).then((text) => {
+      let data;
+      try { data = JSON.parse(text); } catch (e) { return sendJsonRes(res, 400, { ok: false, error: 'JSON 解析失败: ' + e.message }); }
+      const errs = validateCampus(data);
+      if (errs.length) return sendJsonRes(res, 400, { ok: false, error: '数据校验失败', details: errs });
+
+      // 先备份旧的
+      let backup = null;
+      try {
+        if (fs.existsSync(CAMPUS_FILE)) {
+          fs.mkdirSync(BACKUP_DIR, { recursive: true });
+          backup = `campus-${stamp()}.json`;
+          fs.copyFileSync(CAMPUS_FILE, path.join(BACKUP_DIR, backup));
+          // 只留最近 40 份
+          const files = fs.readdirSync(BACKUP_DIR).filter((f) => f.startsWith('campus-')).sort();
+          for (const f of files.slice(0, Math.max(0, files.length - 40))) {
+            try { fs.unlinkSync(path.join(BACKUP_DIR, f)); } catch (e) { /* 忽略 */ }
+          }
+        }
+      } catch (e) {
+        console.warn('备份失败（继续保存）', e.message);
+      }
+
+      try {
+        atomicWrite(CAMPUS_FILE, JSON.stringify(data));
+      } catch (e) {
+        return sendJsonRes(res, 500, { ok: false, error: '写入失败: ' + e.message });
+      }
+      sendJsonRes(res, 200, {
+        ok: true, backup,
+        counts: {
+          buildings: data.buildings?.length || 0,
+          roads: data.roads?.length || 0,
+          water: data.water?.length || 0,
+          ground: data.ground?.length || 0,
+          pitches: data.pitches?.length || 0,
+          labels: data.labels?.length || 0,
+        },
+      });
+    }).catch((e) => sendJsonRes(res, 400, { ok: false, error: e.message }));
+    return;
+  }
+
+  if (url === '/api/backups' && req.method === 'GET') {
+    try {
+      fs.mkdirSync(BACKUP_DIR, { recursive: true });
+      const files = fs.readdirSync(BACKUP_DIR).filter((f) => f.startsWith('campus-')).sort().reverse();
+      const list = files.map((f) => {
+        const st = fs.statSync(path.join(BACKUP_DIR, f));
+        return { name: f, size: st.size, mtime: st.mtimeMs };
+      });
+      sendJsonRes(res, 200, { ok: true, backups: list });
+    } catch (e) {
+      sendJsonRes(res, 500, { ok: false, error: e.message });
+    }
+    return;
+  }
+
+  if (url === '/api/restore' && req.method === 'POST') {
+    readBody(req).then((text) => {
+      let body;
+      try { body = JSON.parse(text); } catch (e) { return sendJsonRes(res, 400, { ok: false, error: 'JSON 解析失败' }); }
+      const name = String(body.name || '');
+      // 只允许 backups 目录里的时间戳文件名，防路径穿越
+      if (!/^campus-\d{8}-\d{6}\.json$/.test(name)) {
+        return sendJsonRes(res, 400, { ok: false, error: '备份名不合法' });
+      }
+      const src = path.join(BACKUP_DIR, name);
+      if (!fs.existsSync(src)) return sendJsonRes(res, 404, { ok: false, error: '备份不存在' });
+      try {
+        atomicWrite(CAMPUS_FILE, fs.readFileSync(src, 'utf8'));
+      } catch (e) {
+        return sendJsonRes(res, 500, { ok: false, error: e.message });
+      }
+      sendJsonRes(res, 200, { ok: true, restored: name });
+    }).catch((e) => sendJsonRes(res, 400, { ok: false, error: e.message }));
+    return;
+  }
+
+  sendJsonRes(res, 404, { ok: false, error: 'unknown api' });
+}
+
+
+/* ------------------------------------------------------------ 贴图 API */
+const TEX_DIR = path.join(ROOT, 'assets', 'tex');
+const TEX_BACKUP = path.join(DATA_DIR, 'tex-backups');
+const TEX_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+
+function readBodyBuffer(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) { reject(new Error('文件太大')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+function safeTexName(name) {
+  const base = path.basename(String(name || ''));
+  if (!base || base !== String(name || '')) return null;
+  if (!TEX_EXT.has(path.extname(base).toLowerCase())) return null;
+  return base;
+}
+
+function handleTexApi(req, res, url, query) {
+  if (url === '/api/textures' && req.method === 'GET') {
+    try {
+      fs.mkdirSync(TEX_DIR, { recursive: true });
+      const files = fs.readdirSync(TEX_DIR)
+        .filter((f) => TEX_EXT.has(path.extname(f).toLowerCase()))
+        .map((f) => {
+          const st = fs.statSync(path.join(TEX_DIR, f));
+          return { name: f, size: st.size, mtime: st.mtimeMs };
+        });
+      sendJsonRes(res, 200, { ok: true, dir: 'assets/tex', files });
+    } catch (e) { sendJsonRes(res, 500, { ok: false, error: e.message }); }
+    return;
+  }
+
+  if (url === '/api/texture' && req.method === 'POST') {
+    const name = safeTexName(query.get('name'));
+    if (!name) return sendJsonRes(res, 400, { ok: false, error: '文件名不合法（只允许 jpg/png/webp）' });
+    readBodyBuffer(req, 24 * 1024 * 1024).then((buf) => {
+      if (!buf.length) return sendJsonRes(res, 400, { ok: false, error: '空文件' });
+      const target = path.join(TEX_DIR, name);
+      let backup = null;
+      try {
+        if (fs.existsSync(target)) {
+          fs.mkdirSync(TEX_BACKUP, { recursive: true });
+          backup = `tex-${stamp()}-${name}`;
+          fs.copyFileSync(target, path.join(TEX_BACKUP, backup));
+          const files = fs.readdirSync(TEX_BACKUP).filter((f) => f.startsWith('tex-')).sort();
+          for (const f of files.slice(0, Math.max(0, files.length - 60))) {
+            try { fs.unlinkSync(path.join(TEX_BACKUP, f)); } catch (e) { /* 忽略 */ }
+          }
+        }
+        atomicWrite(target, buf);
+      } catch (e) {
+        return sendJsonRes(res, 500, { ok: false, error: '写入失败: ' + e.message });
+      }
+      sendJsonRes(res, 200, { ok: true, name, backup, size: buf.length });
+    }).catch((e) => sendJsonRes(res, 400, { ok: false, error: e.message }));
+    return;
+  }
+
+  if (url === '/api/texture-backups' && req.method === 'GET') {
+    try {
+      fs.mkdirSync(TEX_BACKUP, { recursive: true });
+      const files = fs.readdirSync(TEX_BACKUP).filter((f) => f.startsWith('tex-')).sort().reverse();
+      sendJsonRes(res, 200, {
+        ok: true,
+        backups: files.slice(0, 80).map((f) => {
+          const st = fs.statSync(path.join(TEX_BACKUP, f));
+          return { name: f, size: st.size, mtime: st.mtimeMs };
+        }),
+      });
+    } catch (e) { sendJsonRes(res, 500, { ok: false, error: e.message }); }
+    return;
+  }
+
+  if (url === '/api/texture-restore' && req.method === 'POST') {
+    readBody(req).then((text) => {
+      let body;
+      try { body = JSON.parse(text); } catch (e) { return sendJsonRes(res, 400, { ok: false, error: 'JSON 解析失败' }); }
+      const name = String(body.name || '');
+      if (!/^tex-\d{8}-\d{6}-[A-Za-z0-9_.-]+$/.test(name)) {
+        return sendJsonRes(res, 400, { ok: false, error: '备份名不合法' });
+      }
+      const src = path.join(TEX_BACKUP, name);
+      if (!fs.existsSync(src)) return sendJsonRes(res, 404, { ok: false, error: '备份不存在' });
+      const target = path.join(TEX_DIR, name.replace(/^tex-\d{8}-\d{6}-/, ''));
+      try { atomicWrite(target, fs.readFileSync(src)); }
+      catch (e) { return sendJsonRes(res, 500, { ok: false, error: e.message }); }
+      sendJsonRes(res, 200, { ok: true, restored: name });
+    }).catch((e) => sendJsonRes(res, 400, { ok: false, error: e.message }));
+    return;
+  }
+
+  sendJsonRes(res, 404, { ok: false, error: 'unknown api' });
+}
+
 /* ------------------------------------------------------------ 静态托管 */
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent((req.url || '/').split('?')[0]);
+  if (url.startsWith('/api/texture')) {
+    const q = new URL(req.url || '/', 'http://x').searchParams;
+    handleTexApi(req, res, url, q);
+    return;
+  }
+  if (url.startsWith('/api/')) { handleApi(req, res, url); return; }
   let file = path.join(ROOT, url);
   // 防止 ../ 跑出去
   if (!file.startsWith(ROOT)) { res.writeHead(403); res.end('forbidden'); return; }

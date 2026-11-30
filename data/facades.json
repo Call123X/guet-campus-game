@@ -1,0 +1,61 @@
+{
+  "_note": "建筑立面预设。加一个预设 = 复制一条改 id / wall / 颜色。wall 是 assets/tex/ 里的文件名。",
+  "presets": [
+    {
+      "id": "facadeA",
+      "label": "公共教学楼（灰泥大窗）",
+      "wall": "grey_plaster_02-diff.jpg",
+      "tint": "#cfd6da",
+      "tintAlpha": 0.18,
+      "frame": "#b9b5ab",
+      "mullion": "#8d8a82",
+      "transom": true,
+      "wx0": 0.18,
+      "wx1": 0.82,
+      "wy0": 0.24,
+      "wy1": 0.74
+    },
+    {
+      "id": "facadeB",
+      "label": "宿舍（浅色窄窗）",
+      "wall": "concrete_wall_001-diff.jpg",
+      "tint": "#e6d3b4",
+      "tintAlpha": 0.28,
+      "frame": "#c8c2b4",
+      "mullion": "#9a948a",
+      "transom": false,
+      "wx0": 0.26,
+      "wx1": 0.74,
+      "wy0": 0.26,
+      "wy1": 0.72
+    },
+    {
+      "id": "lab",
+      "label": "实验楼（小窗密排）",
+      "wall": "concrete_tiles_02-diff.jpg",
+      "tint": "#dfe4e8",
+      "tintAlpha": 0.22,
+      "frame": "#a8a49c",
+      "mullion": "#7c7a74",
+      "transom": false,
+      "wx0": 0.3,
+      "wx1": 0.7,
+      "wy0": 0.3,
+      "wy1": 0.68
+    },
+    {
+      "id": "old",
+      "label": "老校舍（粗糙混凝土）",
+      "wall": "gravel_floor_02-diff.jpg",
+      "tint": "#c9c3b6",
+      "tintAlpha": 0.34,
+      "frame": "#9d968a",
+      "mullion": "#6f6a62",
+      "transom": false,
+      "wx0": 0.22,
+      "wx1": 0.78,
+      "wy0": 0.22,
+      "wy1": 0.7
+    }
+  ]
+}

@@ -357,6 +357,46 @@ def add_real_lakes(data):
             rec["deckW"] = best[1] + 5
         data["water"].append(rec)
 
+    # 其它桥：OSM 里只标了桥名、水面是单独的 way（没有 deck）。
+    # 找出"有路穿过湖面"的组合，把那一段路挖成桥面——桥下面就不该再有路。
+    def in_poly(x, z, pts):
+        inside = False
+        for i in range(len(pts)):
+            xi, zi = pts[i]
+            xj, zj = pts[(i + 1) % len(pts)]
+            if (zi > z) != (zj > z) and x < (xj - xi) * (z - zi) / (zj - zi) + xi:
+                inside = not inside
+        return inside
+
+    for w in data["water"]:
+        if w.get("deck"):
+            continue
+        pts = w["p"]
+        xs = [p[0] for p in pts]
+        zs = [p[1] for p in pts]
+        # 水面要够大才值得修桥
+        if max(xs) - min(xs) < 30 or max(zs) - min(zs) < 30:
+            continue
+        for r in roads:
+            if r.get("k") == "river":
+                continue
+            segs = [i for i in range(len(r["p"]) - 1)
+                    if in_poly((r["p"][i][0] + r["p"][i + 1][0]) / 2,
+                               (r["p"][i][1] + r["p"][i + 1][1]) / 2, pts)]
+            if not segs:
+                continue
+            # 至少一段落在水里就算桥：短桥(两点路径)也要能识别
+            a, b = segs[0], segs[-1] + 1
+            deck = r["p"][max(0, a - 1):b + 1]
+            if len(deck) < 2:
+                deck = [r["p"][a], r["p"][min(b, len(r["p"]) - 1)]]
+            if len(deck) < 2:
+                continue
+            w["deck"] = [[round(x, 1), round(z, 1)] for x, z in deck]
+            w["deckW"] = r.get("w", 4) + 5
+            w["bridgeRoad"] = r.get("k")
+            break
+
 
 
 def add_rainbow_avenue_flowerbeds(raw, roads, ground):
