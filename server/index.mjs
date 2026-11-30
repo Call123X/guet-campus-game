@@ -364,6 +364,7 @@ attach(server, (ws, req) => {
 
   const p = {
     id, ws, name: '同学' + id, x: 0, y: 0, z: 0, yaw: 0, flags: 0, joined: Date.now(),
+    lastPong: Date.now(), lastSeen: Date.now(),   // 初始要有值，否则心跳判断永远不成立
   };
   players.set(id, p);
 
@@ -404,6 +405,8 @@ attach(server, (ws, req) => {
     p.lastSeen = Date.now();
   });
 
+  ws.on('pong', () => { p.lastPong = Date.now(); });
+
   ws.on('close', () => {
     players.delete(id);
     for (const o of players.values()) sendJson(o.ws, { t: 'leave', id });
@@ -411,6 +414,10 @@ attach(server, (ws, req) => {
 });
 
 /* ------------------------------------------------------------ 广播 */
+const PING_EVERY = 10000;      // 每 10 秒 ping 一次
+const PING_TIMEOUT = 35000;    // 35 秒没 pong 也没状态就断开
+let lastPingAt = Date.now();
+
 setInterval(() => {
   if (!players.size) return;
   const all = [...players.values()];
@@ -429,9 +436,19 @@ setInterval(() => {
     p.ws.send(encodeSnapshot(near));
   }
 
-  // 顺手清理 3 分钟没动静的连接
+  // 心跳：掉线的客户端（强杀浏览器 / 断网）不会发 close，
+  // 靠 ping/pong 才发现，否则会变成"幽灵玩家"一直占着人数
+  if (now - lastPingAt > PING_EVERY) {
+    lastPingAt = now;
+    for (const o of all) {
+      if (o.ws.closed) continue;
+      o.ws.ping();
+    }
+  }
   for (const o of all) {
-    if (o.lastSeen && now - o.lastSeen > 180000) o.ws.close(1001, 'timeout');
+    if (o.ws.closed) continue;
+    const seen = Math.max(o.lastPong || 0, o.lastSeen || 0);
+    if (seen && now - seen > PING_TIMEOUT) o.ws.close(1001, 'timeout');
   }
 }, Math.round(1000 / TICK));
 

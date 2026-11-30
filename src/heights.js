@@ -113,15 +113,19 @@ export class Heights {
         if (d > outer + 1.2) continue;
         if (rec.steps) {
           const stairH = this._stepHeight(rec, x, z, i, a, b);
-          if (d <= half + 0.9 && stairH > h) h = stairH;
+          if (d <= half + 0.9 && stairH > h) { h = stairH; break; }
         } else if (d <= half) {
           // 沥青基准 0，不用动
+          break;
         } else if (d <= outer) {
           if (0.22 > h) h = 0.22;
+          break;
         } else if (d <= outer + 0.9) {
           if (0.18 > h) h = 0.18;              // 人行道外侧的缓坡
+          break;
         }
-        if (rec.walk) break;                    // 只取最近的一段就够
+        // 只有真的落在这一段的范围内才 break；否则继续看后面的折线段，
+        // 不然一条路的前几段离得远，整条路的人行道高度就丢了（人行道会悬空）。
       }
     }
     let out = base + h;

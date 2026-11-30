@@ -180,8 +180,9 @@ function resample(pts, maxLen = 7) {
   return out;
 }
 
-function addRibbon(b, pts0, w, y, col, uvScale, shade, skip) {
-  const pts = resample(pts0, 4);
+function addRibbon(b, pts0, w, y, col, uvScale, shade, skip, step = 4) {
+  // step 越小，带状面越贴合地形起伏（人行道要 1.5m，否则跨坡会悬空）
+  const pts = resample(pts0, step);
   const quads = ribbonQuads(pts, w);
   for (const q of quads) {
     const [a, bb, c, d] = q;
@@ -1027,41 +1028,43 @@ export function buildWorld(scene, data, tex, terrain) {
         const SW = 1.7;                                  // 人行道宽 1.7m
         for (const side of [-1, 1]) {
           const off = offsetPolyline(r.p, side * (r.w / 2 + SW / 2));
-          addRibbon(paverB, off, SW, CURB_Y, WALK, 1 / 3.5, null, overWater);       // 两侧的人行道
+          addRibbon(paverB, off, SW, CURB_Y, WALK, 1 / 3.5, null, overWater, 1.5);  // 两侧的人行道
           addCurb(curbB, offsetPolyline(r.p, side * (r.w / 2)), 0.06, 0, CURB_Y, WALK, 1 / 3.5); // 靠路那侧的缘石
+          // 外侧也压一圈裙边：地形有起伏时，人行道外沿不会露出一条悬空的缝
+          addCurb(curbB, offsetPolyline(r.p, side * (r.w / 2 + SW)), 0.05, -0.45, CURB_Y, WALK, 1 / 3.5);
         }
       }
       addRibbon(asphaltB, r.p, r.w, 0.09, WALK, 1 / 5, true, overWater);   // 沥青略高于草地，带车辙明暗
       if (r.w >= 7) addDashes(markB, r.p, 0.13, WALK);
     } else {
-      addRibbon(paverB, r.p, Math.max(r.w, 1.6), 0.18, WALK, 1 / 3.5, null, overWater);  // 步道略高于草地
-      addCurb(curbB, r.p, Math.max(r.w, 1.6), 0, 0.18, WALK, 1 / 3.5);
+      addRibbon(paverB, r.p, Math.max(r.w, 1.6), 0.18, WALK, 1 / 3.5, null, overWater, 1.5);  // 步道略高于草地
+      addCurb(curbB, r.p, Math.max(r.w, 1.6), -0.45, 0.18, WALK, 1 / 3.5);
     }
   }
 
-  const roadMesh = new THREE.Mesh(drape(asphaltB.build(), terrain, 2.5), matAsphalt);
+  const roadMesh = new THREE.Mesh(drape(asphaltB.build(), terrain, 1.2), matAsphalt);
   roadMesh.receiveShadow = true;
   roadMesh.name = 'roads';
   group.add(roadMesh);
 
-  const curbMesh = new THREE.Mesh(drape(curbB.build(), terrain, 2.5), matPaver);
+  const curbMesh = new THREE.Mesh(drape(curbB.build(), terrain, 0.8), matPaver);
   curbMesh.receiveShadow = true;
   curbMesh.castShadow = true;
   curbMesh.name = 'curbs';
   group.add(curbMesh);
 
-  const stepMesh = new THREE.Mesh(drape(stepB.build(), terrain, 2.5), matPaver);
+  const stepMesh = new THREE.Mesh(drape(stepB.build(), terrain, 0.8), matPaver);
   stepMesh.receiveShadow = true;
   stepMesh.castShadow = true;
   stepMesh.name = 'steps';
   group.add(stepMesh);
 
-  const walkMesh = new THREE.Mesh(drape(paverB.build(), terrain, 2.5), matPaver);
+  const walkMesh = new THREE.Mesh(drape(paverB.build(), terrain, 0.2), matPaver);
   walkMesh.receiveShadow = true;
   walkMesh.name = 'sidewalk';
   group.add(walkMesh);
 
-  const markMesh = new THREE.Mesh(drape(markB.build(), terrain, 2.5), matMark);
+  const markMesh = new THREE.Mesh(drape(markB.build(), terrain, 1.2), matMark);
   markMesh.name = 'markings';
   group.add(markMesh);
 

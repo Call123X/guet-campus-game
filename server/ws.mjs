@@ -131,6 +131,12 @@ export class Socket extends EventEmitter {
     else this._send(0x2, data);
   }
 
+  /** 主动发一个 ping（浏览器会自动回 pong） */
+  ping(payload = Buffer.alloc(0)) {
+    if (this.closed) return;
+    this._send(0x9, payload);
+  }
+
   close(code = 1000, reason = '') {
     if (this.closed) return;
     const b = Buffer.allocUnsafe(2 + Buffer.byteLength(reason));
