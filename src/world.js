@@ -253,12 +253,13 @@ function addFlowerbedWalls(b, pts, baseY, height, col) {
 }
 
 /** 路缘石：沿边线拉一堵竖墙，人行道才看得出比路面高 */
-function addCurb(b, pts0, w, y0, y1, col, uvScale) {
+function addCurb(b, pts0, w, y0, y1, col, uvScale, skip = null) {
   const pts = resample(pts0, 7);
   const { L, R } = ribbonEdges(pts, w);
   for (const [edge, sign] of [[L, 1], [R, -1]]) {
     for (let i = 0; i < edge.length - 1; i++) {
       const a = edge[i], c = edge[i + 1];
+      if (skip && skip((a[0] + c[0]) / 2, (a[1] + c[1]) / 2)) continue;
       const dx = c[0] - a[0], dz = c[1] - a[1];
       const len = Math.hypot(dx, dz);
       if (len < 0.05) continue;
@@ -1022,6 +1023,11 @@ export function buildWorld(scene, data, tex, terrain) {
     return false;
   };
 
+  // 地形网格只覆盖 ±half 米；超出这个范围的地方没有起伏地面，画上去就是悬空的一条带子
+  const LIMIT = terrain ? terrain.half - 120 : Infinity;
+  const outside = (x, z) => Math.abs(x) > LIMIT || Math.abs(z) > LIMIT;
+  const skipQuad = (x, z) => outside(x, z) || overWater(x, z);
+
   for (const r of data.roads) {
     if (r.k === 'river') { addRibbon(waterPoly, r.p, r.w, 0.10, new THREE.Color('#ffffff'), 1 / 8); continue; }
 
@@ -1034,17 +1040,17 @@ export function buildWorld(scene, data, tex, terrain) {
         const SW = 1.7;                                  // 人行道宽 1.7m
         for (const side of [-1, 1]) {
           const off = offsetPolyline(r.p, side * (r.w / 2 + SW / 2));
-          addRibbon(paverB, off, SW, CURB_Y, WALK, 1 / 3.5, null, overWater, 1.5);  // 两侧的人行道
-          addCurb(curbB, offsetPolyline(r.p, side * (r.w / 2)), 0.06, 0, CURB_Y, WALK, 1 / 3.5); // 靠路那侧的缘石
+          addRibbon(paverB, off, SW, CURB_Y, WALK, 1 / 3.5, null, skipQuad, 1.5);   // 两侧的人行道
+          addCurb(curbB, offsetPolyline(r.p, side * (r.w / 2)), 0.06, 0, CURB_Y, WALK, 1 / 3.5, outside); // 靠路那侧的缘石
           // 外侧也压一圈裙边：地形有起伏时，人行道外沿不会露出一条悬空的缝
-          addCurb(curbB, offsetPolyline(r.p, side * (r.w / 2 + SW)), 0.05, -0.45, CURB_Y, WALK, 1 / 3.5);
+          addCurb(curbB, offsetPolyline(r.p, side * (r.w / 2 + SW)), 0.05, -0.45, CURB_Y, WALK, 1 / 3.5, outside);
         }
       }
-      addRibbon(asphaltB, r.p, r.w, 0.09, WALK, 1 / 5, true, overWater);   // 沥青略高于草地，带车辙明暗
+      addRibbon(asphaltB, r.p, r.w, 0.09, WALK, 1 / 5, true, skipQuad);   // 沥青略高于草地，带车辙明暗
       if (r.w >= 7) addDashes(markB, r.p, 0.13, WALK);
     } else {
-      addRibbon(paverB, r.p, Math.max(r.w, 1.6), 0.18, WALK, 1 / 3.5, null, overWater, 1.5);  // 步道略高于草地
-      addCurb(curbB, r.p, Math.max(r.w, 1.6), -0.45, 0.18, WALK, 1 / 3.5);
+      addRibbon(paverB, r.p, Math.max(r.w, 1.6), 0.18, WALK, 1 / 3.5, null, skipQuad, 1.5);  // 步道略高于草地
+      addCurb(curbB, r.p, Math.max(r.w, 1.6), -0.45, 0.18, WALK, 1 / 3.5, outside);
     }
   }
 
