@@ -90,7 +90,7 @@ scene.add(sun.target);
 
 /* ------------------------------------------------------------ 场景内容 */
 let world, player, camCtl, minimap, bigmap, labels, grid, crowd;
-let textures = null, interior = null, outdoor = null;
+let textures = null, interior = null, outdoor = null, terrainRef = null;
 let look = { ...DEFAULT_LOOK };
 let shuttles = [], aboardBus = null;
 
@@ -655,6 +655,7 @@ async function boot() {
     // 把湖挖出来：水面是平的，地形必须比水面低，不然只是一层贴在地上的水
     carveLakes(terrain, data.water, data.roads);
   } catch (e) { console.warn('地形加载失败，退回平地', e); }
+  terrainRef = terrain;
 
   txt.textContent = '正在搭建 177 栋楼…';
   world = buildWorld(scene, data, tex, terrain);
@@ -739,6 +740,57 @@ async function boot() {
     document.getElementById('menu').classList.add('hide');
     started = true;
   }
+
+  // 编辑器实时预览：换一份 campus.json 数据，把场景重建一遍（不刷新页面）
+  window.__rebuildFromData = (newData) => {
+    try {
+      const t0 = performance.now();
+      // 1) 拆掉旧的世界
+      if (world && world.group) {
+        scene.remove(world.group);
+        world.group.traverse(o => {
+          if (o.geometry) o.geometry.dispose();
+          if (o.material) {
+            const ms = Array.isArray(o.material) ? o.material : [o.material];
+            for (const m of ms) { if (m.map) m.map.dispose(); m.dispose(); }
+          }
+        });
+      }
+      // 2) 换数据后重新搭
+      data = newData;
+      world = buildWorld(scene, data, textures, terrainRef);
+      const heights = new Heights(data, terrainRef);
+      heights.decks = world.decks || [];
+      grid = new CollisionGrid(world.colliders);
+      if (player) {
+        player.grid = grid;
+        player.heights = heights;
+        player.groundY = heights.sample(player.pos.x, player.pos.z);
+      }
+      if (camCtl) camCtl.colliders = world.colliders;
+      if (window.__game) {
+        window.__game.world = world;
+        window.__game.data = data;
+      }
+      const ms = Math.round(performance.now() - t0);
+      console.log(`[editor] 场景已重建 ${ms}ms · 建筑 ${data.buildings.length} · 地面 ${data.ground.length}`);
+      return { ok: true, ms, buildings: data.buildings.length };
+    } catch (e) {
+      console.error('[editor] 重建失败', e);
+      return { ok: false, error: String(e && e.message || e) };
+    }
+  };
+
+  window.addEventListener('message', (ev) => {
+    const m = ev.data;
+    if (!m || typeof m !== 'object') return;
+    if (m.type === 'guet:setData' && m.data) {
+      const r = window.__rebuildFromData(m.data);
+      if (ev.source) ev.source.postMessage({ type: 'guet:rebuilt', result: r }, '*');
+    } else if (m.type === 'guet:ping') {
+      if (ev.source) ev.source.postMessage({ type: 'guet:pong' }, '*');
+    }
+  });
 
   window.__game = { scene, camera, renderer, world, player, camCtl, data, setNight, minimap, bigmap, crowd, onUse, nearestBuilding, enterBuilding, leaveBuilding, saveNow, snapshot, store, isInWater, die, respawn, HOSPITAL, HOSPITAL_DOOR, startRescue, updateRescue, getRescue: () => rescue, isSwimming: () => swimming, getHealth: () => health, getLook: () => look, setCharacter, setLook: (l) => { look = { ...look, ...l }; if (window.__avatar) applyLook(window.__avatar.root, look); }, get shuttles() { return shuttles; }, get aboardBus() { return aboardBus; }, boardShuttle, leaveShuttle, getNet: () => net, startMultiplayer, toggleCreative };
 }

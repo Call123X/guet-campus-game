@@ -52,6 +52,23 @@
 
   /* ---------------- 中间画布 ---------------- */
   #mid { flex: 1; position: relative; overflow: hidden; }
+
+  /* ---------------- 3D 实时预览 ---------------- */
+  #previewWrap { width: 46%; min-width: 280px; max-width: 900px; flex: none;
+    position: relative; background: #0b1016; border-left: 1px solid var(--line);
+    display: flex; flex-direction: column; }
+  #previewWrap.hidden { display: none; }
+  #splitter { width: 5px; flex: none; cursor: col-resize; background: var(--line); }
+  #splitter:hover { background: var(--accent); }
+  #previewBar { display: flex; align-items: center; gap: 6px; padding: 5px 8px;
+    background: var(--panel); border-bottom: 1px solid var(--line); font-size: 11.5px; color: var(--dim); }
+  #previewBar .sp { margin-left: auto; }
+  #previewBar button { padding: 3px 8px; border-radius: 4px; border: 1px solid var(--line);
+    background: var(--panel2); color: var(--fg); font: inherit; font-size: 11.5px; cursor: pointer; }
+  #previewBar button:hover { background: #2b3342; }
+  #previewBar button.on { background: #1d6f9c; border-color: #2f86b8; color: #eaf7ff; }
+  #previewFrame { flex: 1; border: 0; width: 100%; background: #0b1016; }
+  #previewStatus { font-size: 11px; color: var(--dim); padding: 2px 8px 5px; }
   #cv { display: block; width: 100%; height: 100%; cursor: crosshair; }
   #cv.panning { cursor: grabbing; }
 
@@ -146,6 +163,20 @@
     <div id="hint"></div>
     <div id="coords">—</div>
   </main>
+
+  <div id="splitter" title="拖动调整宽度"></div>
+
+  <section id="previewWrap">
+    <div id="previewBar">
+      <span>3D 实时预览</span>
+      <button id="btnLive" class="on" title="编辑时实时重建场景">实时</button>
+      <button id="btnRefreshPreview" title="手动重建一次">刷新</button>
+      <button id="btnOpenTab" class="sp" title="在新标签页打开游戏">新标签</button>
+      <button id="btnHidePreview" title="收起预览">收起</button>
+    </div>
+    <iframe id="previewFrame" src="./index.html?shot=1"></iframe>
+    <div id="previewStatus">等待连接…</div>
+  </section>
 
   <aside id="right">
     <div id="props"><div class="empty">选中一个对象来编辑属性</div></div>

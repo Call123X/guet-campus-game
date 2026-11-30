@@ -154,11 +154,25 @@ function resize() {
 
 function polyPath(pts, close = true) {
   ctx.beginPath();
+  polyPathAppend(pts, close);
+}
+
+/** 只往当前路径里追加一环，不重置。水面要挖洞时必须用这个 */
+function polyPathAppend(pts, close = true) {
   for (let i = 0; i < pts.length; i++) {
     const [sx, sy] = worldToScreen(pts[i][0], pts[i][1]);
     if (i) ctx.lineTo(sx, sy); else ctx.moveTo(sx, sy);
   }
   if (close) ctx.closePath();
+}
+
+/** 校内地表底色：游戏里有地形草地，编辑器里没有多边形的地方就是黑的，看着像"草坪没显示" */
+function drawTerrainBase() {
+  const campus = state.data && state.data.meta && state.data.meta.campus;
+  if (!Array.isArray(campus) || campus.length < 3) return;
+  polyPath(campus, true);
+  ctx.fillStyle = '#2c3a26';
+  ctx.fill();
 }
 
 function drawGrid() {
@@ -243,10 +257,12 @@ function drawLayer(layer) {
       continue;
     }
 
-    // 多边形
+    // 多边形（水面可能带"洞"= 湖心岛，要挖掉，不然岛被水盖住）
     const pts = o.p;
     if (!pts || pts.length < 2) continue;
     polyPath(pts, true);
+    const holes = layer.id === 'water' && Array.isArray(o.holes) && o.holes.length ? o.holes : null;
+    if (holes) for (const h of holes) polyPathAppend(h, true);
     ctx.lineWidth = sel ? 2 : 1;
     if (layer.id === 'boundary') {
       ctx.strokeStyle = sel ? '#ffd479' : layer.color;
@@ -256,8 +272,19 @@ function drawLayer(layer) {
     } else {
       ctx.fillStyle = layer.color;
       ctx.globalAlpha = layer.id === 'building' ? 0.92 : 0.55;
-      ctx.fill();
+      ctx.fill(holes ? 'evenodd' : 'nonzero');
       ctx.globalAlpha = 1;
+      if (holes) {
+        // 岛的轮廓单独描一下，方便看出这是个可以被编辑的环
+        for (const h of holes) {
+          polyPath(h, true);
+          ctx.strokeStyle = 'rgba(126,208,138,0.8)';
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([4, 3]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
       ctx.strokeStyle = sel ? '#ffd479' : 'rgba(0,0,0,.45)';
       ctx.stroke();
       if (layer.id === 'water' && o.deck) {
@@ -273,6 +300,15 @@ function drawLayer(layer) {
       }
     }
   }
+}
+
+/** 一个对象的所有顶点环：普通多边形只有外环，水面还可能有洞（湖心岛） */
+function ringsOf(o) {
+  if (!o) return [];
+  const out = [];
+  if (Array.isArray(o.p)) out.push(o.p);
+  if (Array.isArray(o.holes)) for (const h of o.holes) out.push(h);
+  return out;
 }
 
 function drawHandles() {
@@ -294,7 +330,11 @@ function drawHandles() {
   };
 
   if (Array.isArray(o.p)) {
-    for (const p of o.p) drawPt(p[0], p[1], '#4cc2ff');
+    const rings = ringsOf(o);
+    rings.forEach((ring, ri) => {
+      const color = ri === 0 ? '#4cc2ff' : '#7ed08a';   // 外环蓝、洞（岛）绿
+      for (const p of ring) drawPt(p[0], p[1], color);
+    });
   } else if (isFinite(o.x)) {
     drawPt(o.x, o.z, '#4cc2ff');
   }
@@ -333,15 +373,18 @@ function draw() {
   ctx.fillStyle = '#0e1116';
   ctx.fillRect(0, 0, W, H);
   drawGrid();
+  drawTerrainBase();
   for (const layer of LAYERS) drawLayer(layer);
   drawHandles();
   drawDraft();
 }
 
 /* ============================================================ 命中测试 */
-function hitTest(px, py) {
+/** 返回该点下的所有对象，按绘制顺序从上到下排（水面会盖住下面的草地，所以都可能被选中） */
+function hitTestAll(px, py) {
   const [wx, wz] = screenToWorld(px, py);
-  const tol = 6 / state.cam.scale;   // 6px 容差
+  const tol = 6 / state.cam.scale;
+  const out = [];
 
   for (let li = LAYERS.length - 1; li >= 0; li--) {
     const layer = LAYERS[li];
@@ -353,24 +396,28 @@ function hitTest(px, py) {
       const o = a[i];
       if (layer.id === 'label') {
         const dx = (o.x - wx) * state.cam.scale, dz = (o.z - wz) * state.cam.scale;
-        if (Math.hypot(dx, dz) < 10) return { layer: layer.id, index: i };
+        if (Math.hypot(dx, dz) < 10) out.push({ layer: layer.id, index: i });
         continue;
       }
       if (layer.id === 'road') {
         const pts = o.p || [];
         const half = (o.w || 4) / 2 + tol;
         for (let k = 1; k < pts.length; k++) {
-          if (distToSeg(wx, wz, pts[k - 1], pts[k]) < half) return { layer: layer.id, index: i };
+          if (distToSeg(wx, wz, pts[k - 1], pts[k]) < half) { out.push({ layer: layer.id, index: i }); break; }
         }
         continue;
       }
       if (Array.isArray(o.p) && o.p.length >= 3 && pointInPoly(wx, wz, o.p)) {
-        // 建筑优先于地块/水面：从上层往下找，命中即返回
-        return { layer: layer.id, index: i };
+        out.push({ layer: layer.id, index: i });
       }
     }
   }
-  return null;
+  return out;
+}
+
+function hitTest(px, py) {
+  const all = hitTestAll(px, py);
+  return all.length ? all[0] : null;
 }
 
 function distToSeg(px, pz, a, b) {
@@ -390,10 +437,14 @@ function hitVertex(px, py) {
   const [wx, wz] = screenToWorld(px, py);
   const r = 7 / state.cam.scale;
   if (Array.isArray(o.p)) {
-    for (let i = 0; i < o.p.length; i++) {
-      if (Math.hypot(o.p[i][0] - wx, o.p[i][1] - wz) < r) return i;
+    const rings = ringsOf(o);
+    for (let ri = 0; ri < rings.length; ri++) {
+      const ring = rings[ri];
+      for (let i = 0; i < ring.length; i++) {
+        if (Math.hypot(ring[i][0] - wx, ring[i][1] - wz) < r) return { ring: ri, index: i };
+      }
     }
-  } else if (isFinite(o.x) && Math.hypot(o.x - wx, o.z - wz) < r) return 0;
+  } else if (isFinite(o.x) && Math.hypot(o.x - wx, o.z - wz) < r) return { ring: -1, index: 0 };
   return null;
 }
 
@@ -688,10 +739,29 @@ cv.addEventListener('mousedown', (e) => {
     const vi = hitVertex(px, py);
     if (vi !== null) {
       pushHistory();
-      state.drag = { mode: 'vertex', index: vi };
+      state.drag = { mode: 'vertex', ring: vi.ring, index: vi.index };
       return;
     }
-    const hit = hitTest(px, py);
+    // 同一个位置可能叠着好几个对象（比如水面盖住草地），
+    // 连点就在它们之间循环，否则下面那层永远选不到
+    const all = hitTestAll(px, py);
+    const last = state.lastClick;
+    const sameSpot = last && Math.hypot(px - last.x, py - last.y) < 6;
+    state.lastClick = { x: px, y: py };
+
+    let hit = all[0] || null;
+    if (all.length > 1) {
+      let idx = -1;
+      if (sameSpot) {
+        idx = all.findIndex((c) => state.selection
+          && c.layer === state.selection.layer && c.index === state.selection.index);
+      }
+      if (idx >= 0) hit = all[(idx + 1) % all.length];
+      if (all.length > 1 && idx >= 0) {
+        setStatus(`此处有 ${all.length} 个对象叠加，再点一次切换到下一个`, '');
+      }
+    }
+
     if (hit) {
       state.selection = hit;
       const o = getObj(hit.layer, hit.index);
@@ -738,8 +808,11 @@ cv.addEventListener('mousemove', (e) => {
   } else if (d.mode === 'vertex') {
     const o = getObj(state.selection.layer, state.selection.index);
     if (!o) return;
-    if (Array.isArray(o.p)) { o.p[d.index][0] = wx; o.p[d.index][1] = wz; }
-    else { o.x = wx; o.z = wz; }
+    const rings = ringsOf(o);
+    if (d.ring >= 0 && rings[d.ring]) {
+      rings[d.ring][d.index][0] = wx;
+      rings[d.ring][d.index][1] = wz;
+    } else if (isFinite(o.x)) { o.x = wx; o.z = wz; }
     state.dirty = true;
     requestRender();
   } else if (d.mode === 'move') {
@@ -850,6 +923,16 @@ function refreshAll() {
   renderProps();
   refreshList();
   requestRender();
+  // 每次编辑（拖动顶点、改属性、增删对象）都把新数据推给 3D 预览
+  schedulePreview();
+}
+
+// 节流推送：连续拖动时合并成一次
+let _pvTimer = null;
+function schedulePreview() {
+  if (typeof pushPreview !== 'function') return;
+  clearTimeout(_pvTimer);
+  _pvTimer = setTimeout(() => pushPreview(false), 320);
 }
 
 /* 画多边形的目标图层下拉 */
@@ -944,12 +1027,112 @@ async function saveToDisk() {
     updateCounts();
     setStatus(`已保存 · 建筑 ${j.counts.buildings} 路 ${j.counts.roads} 水 ${j.counts.water}`
       + (j.backup ? ` · 旧版备份 ${j.backup}` : ''), 'ok');
+    pushPreview(true);
   } catch (e) {
     setStatus('保存失败：' + e.message, 'err');
   }
 }
 
 document.getElementById('btnSave').onclick = saveToDisk;
+
+
+/* ============================================================ 3D 实时预览 */
+const previewFrame = document.getElementById('previewFrame');
+const previewWrap = document.getElementById('previewWrap');
+const previewStatus = document.getElementById('previewStatus');
+const btnLive = document.getElementById('btnLive');
+let liveOn = true;
+let previewReady = false;
+let previewTimer = null;
+
+function setPreviewStatus(text, cls = '') {
+  if (!previewStatus) return;
+  previewStatus.textContent = text;
+  previewStatus.style.color = cls === 'err' ? '#ff6b6b' : (cls === 'ok' ? '#7ed08a' : '');
+}
+
+// 预览页通过 postMessage 回传重建结果
+window.addEventListener('message', (ev) => {
+  const m = ev.data;
+  if (!m || typeof m !== 'object') return;
+  if (m.type === 'guet:pong') {
+    previewReady = true;
+    setPreviewStatus('已连接 · 改动会实时推送', 'ok');
+  } else if (m.type === 'guet:rebuilt') {
+    const r = m.result || {};
+    if (r.ok) setPreviewStatus(`已重建 ${r.ms}ms · 建筑 ${r.buildings}`, 'ok');
+    else setPreviewStatus('重建失败：' + (r.error || ''), 'err');
+  }
+});
+
+function pingPreview() {
+  try { previewFrame.contentWindow.postMessage({ type: 'guet:ping' }, '*'); } catch (e) { /* 还没加载好 */ }
+}
+
+function pushPreview(immediate = false) {
+  if (!liveOn || !state.data) return;
+  const send = () => {
+    try {
+      previewFrame.contentWindow.postMessage({ type: 'guet:setData', data: state.data }, '*');
+      setPreviewStatus('推送中…');
+    } catch (e) {
+      setPreviewStatus('预览未就绪：' + e.message, 'err');
+    }
+  };
+  // 连续拖动时合并成一次，避免每帧都重建
+  clearTimeout(previewTimer);
+  if (immediate) send();
+  else previewTimer = setTimeout(send, 260);
+}
+
+previewFrame.addEventListener('load', () => {
+  setPreviewStatus('加载中…');
+  const t = setInterval(() => {
+    pingPreview();
+    if (previewReady) { clearInterval(t); pushPreview(true); }
+  }, 600);
+  setTimeout(() => clearInterval(t), 20000);
+});
+
+btnLive.onclick = () => {
+  liveOn = !liveOn;
+  btnLive.classList.toggle('on', liveOn);
+  setPreviewStatus(liveOn ? '实时预览已开启' : '实时预览已关闭（点「刷新」手动重建）');
+  if (liveOn) pushPreview(true);
+};
+
+document.getElementById('btnRefreshPreview').onclick = () => pushPreview(true);
+
+document.getElementById('btnOpenTab').onclick = () => {
+  window.open('./index.html?shot=1', '_blank');
+};
+
+document.getElementById('btnHidePreview').onclick = () => {
+  previewWrap.classList.toggle('hidden');
+  requestRender();
+  resize();
+};
+
+/* 分隔条拖动 */
+(function initSplitter() {
+  const bar = document.getElementById('splitter');
+  let dragging = false;
+  bar.addEventListener('mousedown', (e) => {
+    dragging = true;
+    e.preventDefault();
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    const app = document.getElementById('app');
+    const rect = app.getBoundingClientRect();
+    const fromRight = rect.right - e.clientX - 290;   // 扣掉右侧属性栏
+    const w = Math.max(240, Math.min(rect.width * 0.7, fromRight));
+    previewWrap.style.width = w + 'px';
+    resize();
+    requestRender();
+  });
+  window.addEventListener('mouseup', () => { dragging = false; });
+})();
 
 /* 备份弹窗 */
 const modal = document.getElementById('modal');
