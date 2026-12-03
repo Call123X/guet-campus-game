@@ -7,13 +7,15 @@
       "wall": "grey_plaster_02-diff.jpg",
       "tint": "#cfd6da",
       "tintAlpha": 0.18,
-      "frame": "#b9b5ab",
-      "mullion": "#8d8a82",
+      "frame": "#70747a",
+      "mullion": "#5f6367",
       "transom": true,
       "wx0": 0.18,
       "wx1": 0.82,
       "wy0": 0.24,
-      "wy1": 0.74
+      "wy1": 0.74,
+      "tile": 44,
+      "ac": false
     },
     {
       "id": "facadeB",
@@ -21,13 +23,15 @@
       "wall": "concrete_wall_001-diff.jpg",
       "tint": "#e6d3b4",
       "tintAlpha": 0.28,
-      "frame": "#c8c2b4",
-      "mullion": "#9a948a",
+      "frame": "#6a6e72",
+      "mullion": "#5a5e62",
       "transom": false,
       "wx0": 0.26,
       "wx1": 0.74,
       "wy0": 0.26,
-      "wy1": 0.72
+      "wy1": 0.72,
+      "tile": 40,
+      "ac": true
     },
     {
       "id": "lab",
@@ -35,13 +39,15 @@
       "wall": "concrete_tiles_02-diff.jpg",
       "tint": "#dfe4e8",
       "tintAlpha": 0.22,
-      "frame": "#a8a49c",
-      "mullion": "#7c7a74",
+      "frame": "#6b6f74",
+      "mullion": "#5c6064",
       "transom": false,
       "wx0": 0.3,
       "wx1": 0.7,
       "wy0": 0.3,
-      "wy1": 0.68
+      "wy1": 0.68,
+      "tile": 52,
+      "ac": true
     },
     {
       "id": "old",
@@ -49,13 +55,15 @@
       "wall": "gravel_floor_02-diff.jpg",
       "tint": "#c9c3b6",
       "tintAlpha": 0.34,
-      "frame": "#9d968a",
-      "mullion": "#6f6a62",
+      "frame": "#87837b",
+      "mullion": "#736f68",
       "transom": false,
       "wx0": 0.22,
       "wx1": 0.78,
       "wy0": 0.22,
-      "wy1": 0.7
+      "wy1": 0.7,
+      "tile": 0,
+      "ac": true
     }
   ]
 }

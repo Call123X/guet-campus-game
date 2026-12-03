@@ -570,6 +570,48 @@ export function buildMountains() {
   return mesh;
 }
 
+/**
+ * 把多边形整体向外扩 dist 米（斜接 miter）。
+ * 用于给足球场外围铺一圈塑胶跑道。
+ */
+function outwardRing(pts, dist) {
+  const n = pts.length;
+  if (n < 3) return null;
+  let area = 0;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i], b = pts[(i + 1) % n];
+    area += a[0] * b[1] - b[0] * a[1];
+  }
+  const sgn = area > 0 ? 1 : -1;   // 保证法向朝外
+
+  // 每条边的外法向
+  const N = [];
+  for (let i = 0; i < n; i++) {
+    const a = pts[i], b = pts[(i + 1) % n];
+    const dx = b[0] - a[0], dz = b[1] - a[1];
+    const L = Math.hypot(dx, dz) || 1;
+    N.push([sgn * (dz / L), sgn * (-dx / L)]);
+  }
+
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const nPrev = N[(i - 1 + n) % n];
+    const nCur = N[i];
+    let nx = nPrev[0] + nCur[0], nz = nPrev[1] + nCur[1];
+    const m = Math.hypot(nx, nz);
+    if (m < 1e-6) {                    // 180° 回折，直接沿当前边法向外推
+      out.push([pts[i][0] + nCur[0] * dist, pts[i][1] + nCur[1] * dist]);
+      continue;
+    }
+    nx /= m; nz /= m;
+    // 斜接长度 = dist / cos(夹角一半)，夹角太小时截断避免尖刺
+    const cosHalf = Math.max(0.35, nx * nCur[0] + nz * nCur[1]);
+    const k = dist / cosHalf;
+    out.push([pts[i][0] + nx * k, pts[i][1] + nz * k]);
+  }
+  return out;
+}
+
 /* -------------------------------------------------- 湖心岛 */
 /**
  * 水面数据里的 holes 是湖心岛。地形是 15m 一格的网格，
@@ -1029,19 +1071,43 @@ export function buildWorld(scene, data, tex, terrain) {
     soccer: '#5f8b4a', basketball: '#a8604a', tennis: '#3d7d8c', volleyball: '#a88a4c',
     badminton: '#63898f', pickleball: '#4f7f6e', table_tennis: '#7a7f88', unknown: '#6d7f5e',
   };
-  const courtB = new GeoBuilder();
+  // 停车场用铺装贴图；球场和跑道是塑胶/草皮，用纯色材质才对
+  const courtB = new GeoBuilder();     // 停车场
+  const pitchB = new GeoBuilder();     // 球场 + 跑道
   for (const g of data.ground) {
     if (g.k === 'parking') addDrapedPoly(courtB, g.p, 0.16, new THREE.Color('#b8b6b0'), 1, terrain);
   }
   for (const p of data.pitches) {
-    addDrapedPoly(courtB, p.p, 0.14, new THREE.Color(PITCH[p.s] || PITCH.unknown), 1, terrain);
+    // 足球场：先铺一圈红色塑胶跑道，再铺里面的草皮
+    if (p.s === 'soccer' && p.p.length >= 3) {
+      let sum = 0;
+      for (let i = 0; i < p.p.length; i++) {
+        const a = p.p[i], b = p.p[(i + 1) % p.p.length];
+        sum += a[0] * b[1] - b[0] * a[1];
+      }
+      if (Math.abs(sum / 2) > 3000) {
+        const ring = outwardRing(p.p, 7.5);
+        if (ring) addDrapedPoly(pitchB, ring, 0.13, new THREE.Color('#b8493a'), 1, terrain);
+      }
+    }
+    addDrapedPoly(pitchB, p.p, 0.14, new THREE.Color(PITCH[p.s] || PITCH.unknown), 1, terrain);
   }
-  // 这些多边形在 addDrapedPoly 里已经贴过地了，这里不能再 drape 一次（否则高度翻倍）
-  const courtMesh = new THREE.Mesh(courtB.build(), matPaver.clone());
-  courtMesh.material.vertexColors = true;
-  courtMesh.receiveShadow = true;
-  courtMesh.name = 'groundpatches';
-  group.add(courtMesh);
+
+  if (courtB.p.length) {
+    const courtMesh = new THREE.Mesh(courtB.build(), matPaver.clone());
+    courtMesh.material.vertexColors = true;
+    courtMesh.receiveShadow = true;
+    courtMesh.name = 'parking';
+    group.add(courtMesh);
+  }
+  if (pitchB.p.length) {
+    const pitchMesh = new THREE.Mesh(pitchB.build(), new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.93, metalness: 0,
+    }));
+    pitchMesh.receiveShadow = true;
+    pitchMesh.name = 'groundpatches';
+    group.add(pitchMesh);
+  }
 
   /* ---------- 道路 ---------- */
   const asphaltB = new GeoBuilder();

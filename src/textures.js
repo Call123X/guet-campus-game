@@ -31,8 +31,13 @@ function drawCover(g, img, S) {
  * UV 约定：u = 沿墙累计长度 / 3.6，v = 楼层数，所以一格 = 一扇窗。
  */
 const FACADE_DEFAULTS = {
-  tint: '#d8dde2', tintAlpha: 0.2, frame: '#b4b0a6', mullion: '#8a877f',
+  tint: '#d8dde2', tintAlpha: 0.2,
+  // 国内教学楼的窗框基本都是深色铝合金，不是浅色
+  frame: '#6e7276', mullion: '#5d6165',
   transom: false, wx0: 0.2, wx1: 0.8, wy0: 0.24, wy1: 0.74,
+  tile: 0,      // 瓷砖分格：0 = 不画；48 = 每格 48px（约 0.34m）
+  ac: false,    // 是否画空调外机
+  sill: true,   // 窗台
 };
 
 function facade(wallTex, rawOpt) {
@@ -48,6 +53,31 @@ function facade(wallTex, rawOpt) {
   g.fillStyle = opt.tint;
   g.fillRect(0, 0, S, S);
   g.globalAlpha = 1;
+
+  // 外墙瓷砖：一格一格的色差 + 砖缝，国内教学楼最常见的做法
+  if (opt.tile > 0) {
+    const T = opt.tile;
+    for (let ty = 0; ty < S; ty += T) {
+      for (let tx = 0; tx < S; tx += T) {
+        // 用坐标做稳定的伪随机，保证每次生成一样
+        const h = Math.sin(tx * 12.9898 + ty * 78.233) * 43758.5453;
+        const r = h - Math.floor(h);
+        g.fillStyle = r > 0.5 ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.045)';
+        g.fillRect(tx, ty, T, T);
+      }
+    }
+    g.strokeStyle = 'rgba(0,0,0,0.13)';
+    g.lineWidth = 1;
+    g.beginPath();
+    for (let ty = 0; ty <= S; ty += T) { g.moveTo(0, ty + 0.5); g.lineTo(S, ty + 0.5); }
+    for (let tx = 0; tx <= S; tx += T) { g.moveTo(tx + 0.5, 0); g.lineTo(tx + 0.5, S); }
+    g.stroke();
+    // 砖缝高光，让墙面有立体感
+    g.strokeStyle = 'rgba(255,255,255,0.10)';
+    g.beginPath();
+    for (let ty = 0; ty <= S; ty += T) { g.moveTo(0, ty + 1.5); g.lineTo(S, ty + 1.5); }
+    g.stroke();
+  }
 
   // 楼层分隔线（楼板）
   g.fillStyle = 'rgba(0,0,0,0.10)';
@@ -96,10 +126,38 @@ function facade(wallTex, rawOpt) {
   if (opt.transom) g.fillRect(wx, wy + wh * 0.28, ww, 2.5);
 
   // 窗台 + 上沿阴影
-  g.fillStyle = 'rgba(0,0,0,0.22)';
-  g.fillRect(wx - frame, wy + wh + frame - 3, ww + frame * 2, 4);
+  if (opt.sill) {
+    g.fillStyle = 'rgba(255,255,255,0.20)';
+    g.fillRect(wx - frame - 2, wy + wh + frame, ww + frame * 2 + 4, 3);
+    g.fillStyle = 'rgba(0,0,0,0.26)';
+    g.fillRect(wx - frame, wy + wh + frame + 3, ww + frame * 2, 5);
+  }
   g.fillStyle = 'rgba(0,0,0,0.12)';
   g.fillRect(wx - frame, wy - frame - 3, ww + frame * 2, 3);
+
+  // 空调外机：挂在窗户右下角，宿舍楼很常见
+  if (opt.ac) {
+    const aw = S * 0.085, ah = S * 0.062;
+    const ax = Math.min(S - aw - 6, wx + ww + frame + 2);
+    const ay = wy + wh - ah + 2;
+    g.fillStyle = '#c9c7c2';
+    g.fillRect(ax, ay, aw, ah);
+    g.strokeStyle = 'rgba(0,0,0,0.38)';
+    g.lineWidth = 2;
+    g.strokeRect(ax, ay, aw, ah);
+    // 出风格栅
+    g.strokeStyle = 'rgba(90,90,90,0.55)';
+    g.lineWidth = 1.2;
+    for (let i = 1; i < 5; i++) {
+      g.beginPath();
+      g.moveTo(ax + 3, ay + (ah / 5) * i);
+      g.lineTo(ax + aw - 3, ay + (ah / 5) * i);
+      g.stroke();
+    }
+    // 排水管
+    g.fillStyle = 'rgba(120,120,120,0.7)';
+    g.fillRect(ax + aw + 2, ay, 3, ah + S * 0.10);
+  }
 
   // 侧墙阴影，让窗洞看起来是凹进去的
   g.fillStyle = 'rgba(0,0,0,0.16)';
