@@ -182,11 +182,10 @@ export function carveLakes(terrain, waterPolys, roads) {
           for (const h of w.holes) if (inPoly(x, z, h)) { inHole = true; break; }
         }
         const i = iz * n + ix;
-        if (inHole) {                       // 湖心岛：抬到水面之上
-          d[i] = Math.round(Math.max(d[i], level + 0.6));
-          continue;
-        }
+        // 湖心岛也一起挖下去：岛的可见表面由 world.js 用真实多边形单独建，
+        // 靠抬地形网格的话 15m 一格会把 35m 的圆岛拉成 3x3 的方块
         d[i] = Math.round(Math.min(d[i], level - DEPTH));
+        if (inHole) d[i] = Math.round(Math.min(d[i], level - DEPTH));
       }
     }
   }

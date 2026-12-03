@@ -1,3 +1,14 @@
 node_modules/
 *.log
 .DS_Store
+
+# 自动生成的备份（每次保存地图都会新增，不该进仓库）
+data/backups/
+data/tex-backups/
+
+# DEM 瓦片缓存：跑 tools/build_terrain.py 会自动重新下载
+data/dem_cache/
+
+# 临时文件
+*.tmp
+*.tmp-*

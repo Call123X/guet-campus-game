@@ -29,6 +29,16 @@ export class Heights {
   constructor(data, terrain = null) {
     this.terrain = terrain;
     this.decks = [];        // 湖上木栈道，走上去要抬高
+    // 带洞的水面（湖心岛），预先算好包围盒
+    this.water = (data.water || []).filter((w) => Array.isArray(w.holes) && w.holes.length)
+      .map((w) => {
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        for (const [x, z] of w.p) {
+          if (x < minX) minX = x; if (x > maxX) maxX = x;
+          if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+        }
+        return { p: w.p, holes: w.holes, level: w.level, minX, maxX, minZ, maxZ };
+      });
     this.grid = new Map();
     this.roads = [];      // {p, w, walk, kind}
     this.steps = [];      // {p, w}
@@ -92,6 +102,20 @@ export class Heights {
 
   _insertPoly(pts, rec) { this._insert(pts, rec); }
 
+  /** 该点是否在某片湖的湖心岛上（岛顶比水面高 0.55） */
+  islandHeight(x, z) {
+    const ws = this.water || [];
+    for (const w of ws) {
+      if (!Array.isArray(w.holes) || !w.holes.length) continue;
+      if (w.level === undefined) continue;
+      if (x < w.minX || x > w.maxX || z < w.minZ || z > w.maxZ) continue;
+      for (const h of w.holes) {
+        if (pointInPoly(x, z, h)) return w.level + 0.55;
+      }
+    }
+    return null;
+  }
+
   /** 返回该点的地面高度（米）：地形 + 表面高差 */
   sample(x, z) {
     const base = this.terrain ? this.terrain.sample(x, z) : 0;
@@ -129,6 +153,9 @@ export class Heights {
       }
     }
     let out = base + h;
+    // 湖心岛：地形是挖下去的，但岛顶有独立几何，人应该踩在岛面上
+    const isl = this.islandHeight(x, z);
+    if (isl !== null && isl > out) out = isl;
     // 木栈道：在桥面范围内直接取桥面高度
     for (const d of this.decks) {
       let near = false;

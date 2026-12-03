@@ -1073,7 +1073,11 @@ function pushPreview(immediate = false) {
   if (!liveOn || !state.data) return;
   const send = () => {
     try {
-      previewFrame.contentWindow.postMessage({ type: 'guet:setData', data: state.data }, '*');
+      previewFrame.contentWindow.postMessage({
+        type: 'guet:setData',
+        data: state.data,
+        view: { x: state.cam.x, z: state.cam.z, scale: state.cam.scale },
+      }, '*');
       setPreviewStatus('推送中…');
     } catch (e) {
       setPreviewStatus('预览未就绪：' + e.message, 'err');

@@ -102,7 +102,24 @@ function atomicWrite(file, text) {
   fs.renameSync(tmp, file);
 }
 
+/** 数据版本号：campus.json 和贴图目录的修改时间合起来算 */
+function dataVersion() {
+  let v = 0;
+  try { v = Math.max(v, fs.statSync(CAMPUS_FILE).mtimeMs); } catch (e) { /* 没有文件 */ }
+  try {
+    for (const f of fs.readdirSync(TEX_DIR)) {
+      try { v = Math.max(v, fs.statSync(path.join(TEX_DIR, f)).mtimeMs); } catch (e) { /* 忽略 */ }
+    }
+  } catch (e) { /* 目录还不存在 */ }
+  return Math.round(v);
+}
+
 function handleApi(req, res, url) {
+  if (url === '/api/version' && req.method === 'GET') {
+    sendJsonRes(res, 200, { ok: true, v: dataVersion() });
+    return;
+  }
+
   if (url === '/api/campus' && req.method === 'GET') {
     fs.readFile(CAMPUS_FILE, (e, buf) => {
       if (e) return sendJsonRes(res, 404, { ok: false, error: 'campus.json 不存在' });

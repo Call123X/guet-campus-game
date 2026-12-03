@@ -117,61 +117,209 @@ function mottoStone(x, z, ry = 0) {
 }
 
 /* 南门：两根门柱 + 横梁 + 校名牌 */
+/* ------------------------------------------------ 校门牌坊 */
+/** 带文字的牌匾贴图：lines = [{text, size, color, weight}] */
+function plateTexture(lines, opt = {}) {
+  const W = opt.w || 1024, H = opt.h || 256;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = opt.bg || '#7d211a';
+  g.fillRect(0, 0, W, H);
+  if (opt.border !== false) {
+    g.strokeStyle = opt.borderColor || 'rgba(240,205,140,0.65)';
+    g.lineWidth = opt.borderWidth || 8;
+    g.strokeRect(10, 10, W - 20, H - 20);
+  }
+  let y = 0;
+  const total = lines.reduce((t, l) => t + l.size * 1.32, 0);
+  y = (H - total) / 2;
+  for (const l of lines) {
+    g.fillStyle = l.color || '#f2d79c';
+    g.font = `${l.weight || 700} ${l.size}px "PingFang SC","Microsoft YaHei",system-ui,sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(l.text, W / 2, y + l.size * 0.62);
+    y += l.size * 1.32;
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** 校徽：六边形芯片 + 电路走线，中间 GUET */
+function emblemTexture() {
+  const S = 512;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, S, S);
+
+  const cx = S / 2, cy = S / 2, R = S * 0.42;
+  // 六边形底
+  g.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (Math.PI / 3) * i - Math.PI / 2;
+    const px = cx + Math.cos(a) * R, py = cy + Math.sin(a) * R;
+    if (i) g.lineTo(px, py); else g.moveTo(px, py);
+  }
+  g.closePath();
+  g.fillStyle = '#123a5e';
+  g.fill();
+  g.lineWidth = 10;
+  g.strokeStyle = '#e8c877';
+  g.stroke();
+
+  // 电路走线（电子科技大学的特征）
+  g.strokeStyle = 'rgba(120,205,255,0.85)';
+  g.lineWidth = 5;
+  g.lineCap = 'round';
+  for (let i = 0; i < 8; i++) {
+    const a = (Math.PI / 4) * i + Math.PI / 8;
+    const r0 = R * 0.42, r1 = R * 0.78;
+    const x0 = cx + Math.cos(a) * r0, y0 = cy + Math.sin(a) * r0;
+    const x1 = cx + Math.cos(a) * r1, y1 = cy + Math.sin(a) * r1;
+    g.beginPath();
+    g.moveTo(x0, y0);
+    g.lineTo(x1, y1);
+    g.stroke();
+    g.beginPath();
+    g.arc(x1, y1, 7, 0, Math.PI * 2);
+    g.fillStyle = '#8fe0ff';
+    g.fill();
+  }
+
+  // 中心 GUET
+  g.fillStyle = '#f4e3b6';
+  g.font = '800 96px system-ui, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('GUET', cx, cy + 4);
+
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/**
+ * 南门牌坊：两根方柱 + 横梁 + 校名牌 + 校徽 + 校训 + 两侧翼墙 + 夜景灯带。
+ * 造型参考国内高校主校门的常见做法，加了电子科技大学的电路元素。
+ */
 function gate(x, z, ry = 0, title = '桂林电子科技大学') {
   const g = new THREE.Group();
-  const stone = new THREE.Color('#d8d3c8');
-  const dark = new THREE.Color('#6e5a4a');
-
+  const stone = new THREE.Color('#ded8cc');
+  const stoneDark = new THREE.Color('#b3ab9c');
+  const stoneTrim = new THREE.Color('#cdc6b8');
   const parts = [];
+
+  const SPAN = 8.4;         // 柱子中心到中线（总宽约 35m）
+  const PIER_W = 2.3;       // 柱宽
+  const PIER_H = 8.8;       // 柱高
+  const BEAM_Y = 8.0;       // 横梁中心高
+  const BEAM_H = 2.2;
+
+  // ---------- 台基 ----------
+  parts.push(box(SPAN * 2 + 9, 0.45, 6.4, 0, 0.22, 0, stoneDark));
+  parts.push(box(SPAN * 2 + 7.4, 0.30, 5.6, 0, 0.60, 0, stoneTrim));
+
+  // ---------- 两根主柱（三段收分 + 压顶） ----------
   for (const side of [-1, 1]) {
-    parts.push(box(1.5, 7.2, 1.5, side * 7.2, 3.6, 0, stone));
-    parts.push(box(1.9, 0.4, 1.9, side * 7.2, 0.2, 0, dark));
-    parts.push(box(1.9, 0.4, 1.9, side * 7.2, 7.3, 0, dark));
+    const px = side * SPAN;
+    parts.push(box(PIER_W + 1.0, 0.7, PIER_W + 1.0, px, 0.95, 0, stoneTrim));       // 柱础
+    parts.push(box(PIER_W, PIER_H, PIER_W, px, PIER_H / 2 + 1.2, 0, stone));       // 柱身
+    parts.push(box(PIER_W + 0.5, 0.45, PIER_W + 0.5, px, PIER_H + 1.35, 0, stoneTrim)); // 柱头
+    parts.push(box(PIER_W + 1.0, 0.35, PIER_W + 1.0, px, PIER_H + 1.65, 0, stoneDark)); // 压顶
+    // 柱身竖向凹槽（让柱子不那么素）
+    for (let k = -1; k <= 1; k++) {
+      parts.push(box(0.16, PIER_H - 1.4, 0.14, px + k * 0.72, PIER_H / 2 + 1.2, PIER_W / 2 + 0.02, stoneTrim));
+    }
   }
-  parts.push(box(16.4, 1.1, 1.3, 0, 8.0, 0, dark));
+
+  // ---------- 横梁 ----------
+  parts.push(box(SPAN * 2 + PIER_W, BEAM_H, 2.2, 0, BEAM_Y, 0, stone));
+  parts.push(box(SPAN * 2 + PIER_W + 0.6, 0.35, 2.7, 0, BEAM_Y + BEAM_H / 2 + 0.15, 0, stoneDark));  // 上檐
+  parts.push(box(SPAN * 2 + PIER_W + 0.6, 0.30, 2.7, 0, BEAM_Y - BEAM_H / 2 - 0.12, 0, stoneDark));  // 下沿
+
+  // ---------- 两侧翼墙 ----------
+  for (const side of [-1, 1]) {
+    const wx = side * (SPAN + 6.6);
+    parts.push(box(4.6, 2.2, 1.2, wx, 1.7, 0, stone));
+    parts.push(box(5.0, 0.26, 1.6, wx, 2.86, 0, stoneDark));
+  }
+
   const stoneMesh = new THREE.Mesh(mergeGeometries(parts, false), new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.85, metalness: 0,
+    vertexColors: true, roughness: 0.82, metalness: 0,
   }));
   stoneMesh.castShadow = true;
   stoneMesh.receiveShadow = true;
   g.add(stoneMesh);
 
-  // 校名牌
-  const c = document.createElement('canvas');
-  c.width = 1024; c.height = 128;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#7a1f18';
-  ctx.fillRect(0, 0, c.width, c.height);
-  ctx.strokeStyle = 'rgba(255,220,160,0.55)';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(8, 8, c.width - 16, c.height - 16);
-  ctx.fillStyle = '#f3d79a';
-  ctx.font = '700 74px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(title, c.width / 2, c.height / 2 + 4);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  // ---------- 校名牌（正反两面） ----------
+  const nameTex = plateTexture([
+    { text: title, size: 128, color: '#f6e2b0' },
+    { text: 'GUILIN UNIVERSITY OF ELECTRONIC TECHNOLOGY', size: 40, color: '#dcc79a', weight: 500 },
+  ], { w: 2048, h: 512, bg: '#7d211a' });
 
-  const sign = new THREE.Mesh(
-    new THREE.PlaneGeometry(11.6, 1.45),
-    new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, metalness: 0.1 })
-  );
-  sign.position.set(0, 8.0, 0.68);
-  g.add(sign);
-  const sign2 = sign.clone();
-  sign2.position.z = -0.68;
-  sign2.rotation.y = Math.PI;
-  g.add(sign2);
+  const nameMat = new THREE.MeshStandardMaterial({ map: nameTex, roughness: 0.55, metalness: 0.05 });
+  const plateW = 13.0, plateH = 3.3;
+  for (const [zz, rot] of [[1.15, 0], [-1.15, Math.PI]]) {
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(plateW, plateH), nameMat);
+    p.position.set(0, BEAM_Y + 0.05, zz);
+    p.rotation.y = rot;
+    g.add(p);
+  }
 
-  // 门卫室
-  const booth = box(3.2, 2.6, 3.0, 10.2, 1.3, 2.4, stone);
-  const boothMesh = new THREE.Mesh(booth, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }));
+  // ---------- 校徽（横梁正中上方） ----------
+  const embTex = emblemTexture();
+  const embMat = new THREE.MeshStandardMaterial({
+    map: embTex, transparent: true, roughness: 0.5, metalness: 0.1,
+  });
+  for (const [zz, rot] of [[1.12, 0], [-1.12, Math.PI]]) {
+    const e = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 2.7), embMat);
+    e.position.set(0, BEAM_Y + BEAM_H / 2 + 1.8, zz);
+    e.rotation.y = rot;
+    g.add(e);
+  }
+
+  // ---------- 校训（柱身内侧） ----------
+  const mottoTex = plateTexture([
+    { text: '正德厚学', size: 132, color: '#f2d79c' },
+    { text: '笃行创新', size: 132, color: '#f2d79c' },
+  ], { w: 512, h: 512, bg: '#6e1c16' });
+  const mottoMat = new THREE.MeshStandardMaterial({ map: mottoTex, roughness: 0.7 });
+  for (const side of [-1, 1]) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.7), mottoMat);
+    m.position.set(side * SPAN, 4.2, 0.0);
+    m.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
+    g.add(m);
+  }
+
+  // ---------- 夜景灯带（柱子两侧的竖直光带） ----------
+  const ledMat = new THREE.MeshStandardMaterial({
+    color: 0x2a3f52, emissive: 0x63c8ff, emissiveIntensity: 0.8, roughness: 0.4,
+  });
+  for (const side of [-1, 1]) {
+    for (const dz of [-1.32, 1.32]) {
+      const led = new THREE.Mesh(new THREE.BoxGeometry(0.12, PIER_H - 1.6, 0.1), ledMat);
+      led.position.set(side * SPAN, PIER_H / 2 + 1.2, dz);
+      g.add(led);
+    }
+  }
+
+  // ---------- 门卫室 ----------
+  const booth = box(3.2, 2.6, 3.0, SPAN + 6.0, 1.3, 3.2, stone);
+  const roofB = box(3.8, 0.26, 3.6, SPAN + 6.0, 2.74, 3.2, stoneDark);
+  const boothMesh = new THREE.Mesh(mergeGeometries([booth, roofB], false),
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }));
   boothMesh.castShadow = true;
+  boothMesh.receiveShadow = true;
   g.add(boothMesh);
 
   g.position.set(x, 0, z);
   g.rotation.y = ry;
+  g.userData.ledMat = ledMat;
   return g;
 }
 
@@ -258,8 +406,30 @@ export function buildLandmarks(scene, data, terrain = null) {
   /* 校训石：南门进来正对的草坪上 */
   group.add(mottoStone(301, 151, Math.PI * 0.02));
 
-  /* 南门 */
-  group.add(gate(270, 820, 0.06));
+  /* 校门：位置和朝向都从数据里的 gate 标注取，不写死 */
+  const gateLabels = (data.labels || []).filter(l => l.k === 'gate' && isFinite(l.x) && isFinite(l.z));
+  for (const lb of gateLabels) {
+    // 校门要横跨在道路上，所以朝向取最近那条路的走向
+    let ux = 0, uz = 1, best = Infinity;
+    for (const r of (data.roads || [])) {
+      if (r.k === 'river' || !r.p || r.p.length < 2) continue;
+      for (let i = 1; i < r.p.length; i++) {
+        const a = r.p[i - 1], b = r.p[i];
+        const dx = b[0] - a[0], dz = b[1] - a[1];
+        const l2 = dx * dx + dz * dz;
+        if (l2 < 1e-6) continue;
+        const t = Math.max(0, Math.min(1, ((lb.x - a[0]) * dx + (lb.z - a[1]) * dz) / l2));
+        const qx = a[0] + t * dx, qz = a[1] + t * dz;
+        const dd = Math.hypot(lb.x - qx, lb.z - qz);
+        if (dd < best) { best = dd; ux = dx / Math.sqrt(l2); uz = dz / Math.sqrt(l2); }
+      }
+    }
+    // 本地 +Z 是通行方向，转过去让它贴着路走
+    const ry = Math.atan2(ux, uz);
+    const g2 = gate(lb.x, lb.z, ry, '桂林电子科技大学');
+    g2.name = 'gate:' + (lb.n || '校门');
+    group.add(g2);
+  }
 
   /* 信科田径场：西侧看台 + 四角灯 */
   // 田径场在 OSM 里 sport=unknown（12 个点的那块），按标签"思齐湖运动区"定位

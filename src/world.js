@@ -570,6 +570,64 @@ export function buildMountains() {
   return mesh;
 }
 
+/* -------------------------------------------------- 湖心岛 */
+/**
+ * 水面数据里的 holes 是湖心岛。地形是 15m 一格的网格，
+ * 直接抬地形会把 30 多米的岛拉成方块；所以按真实多边形单独建几何：
+ * 平的草顶 + 一圈矮坡，形状和地图上完全一致。
+ */
+function buildIslands(data, matGrass) {
+  const g = new THREE.Group();
+  g.name = 'islands';
+  const b = new GeoBuilder();
+  const TOP = new THREE.Color('#ffffff');
+  const BANK = new THREE.Color('#6b6046');
+  const RISE = 0.55;      // 高出水面多少
+  const SKIRT = 1.4;      // 坡脚伸到水面以下多少
+
+  for (const w of data.water) {
+    if (!Array.isArray(w.holes) || !w.holes.length) continue;
+    if (w.level === undefined) continue;
+    const y = w.level + RISE;
+
+    for (const hole of w.holes) {
+      if (!hole || hole.length < 3) continue;
+      // 顶面
+      const contour = hole.map(([x, z]) => V2(x, z));
+      let tris = [];
+      try { tris = THREE.ShapeUtils.triangulateShape(contour, []); } catch (e) { continue; }
+      for (const t of tris) {
+        const A = [contour[t[0]].x, y, contour[t[0]].y];
+        const B = [contour[t[1]].x, y, contour[t[1]].y];
+        const C = [contour[t[2]].x, y, contour[t[2]].y];
+        const cross = (B[0] - A[0]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[0] - A[0]);
+        if (cross < 0) b.tri(A, B, C, [A[0] / 6, A[2] / 6], [B[0] / 6, B[2] / 6], [C[0] / 6, C[2] / 6], TOP, [0, 1, 0]);
+        else b.tri(A, C, B, [A[0] / 6, A[2] / 6], [C[0] / 6, C[2] / 6], [B[0] / 6, B[2] / 6], TOP, [0, 1, 0]);
+      }
+      // 坡脚（一圈竖墙，向下伸到水面以下，藏住和湖底的缝）
+      const n = hole.length;
+      for (let i = 0; i < n; i++) {
+        const p0 = hole[i], p1 = hole[(i + 1) % n];
+        const dx = p1[0] - p0[0], dz = p1[1] - p0[1];
+        const L = Math.hypot(dx, dz) || 1;
+        const nx = dz / L, nz = -dx / L;    // 朝外
+        const A = [p0[0], y, p0[1]], B = [p1[0], y, p1[1]];
+        const C = [p1[0], y - SKIRT, p1[1]], D = [p0[0], y - SKIRT, p0[1]];
+        b.tri(A, B, C, [0, 0], [1, 0], [1, 1], BANK, [nx, 0, nz]);
+        b.tri(A, C, D, [0, 0], [1, 1], [0, 1], BANK, [nx, 0, nz]);
+      }
+    }
+  }
+
+  const geo = b.build();
+  if (!geo) return null;
+  const mesh = new THREE.Mesh(geo, matGrass);
+  mesh.receiveShadow = true;
+  mesh.castShadow = true;
+  g.add(mesh);
+  return g;
+}
+
 /* -------------------------------------------------- 木栈道 */
 /** 湖上的木栈道：木板面 + 栏杆立柱，高出水面 1.1m */
 /** 木栈道：木板桥面 + 立柱 + 上下两道横杆 + 侧裙板 */
@@ -1112,6 +1170,9 @@ export function buildWorld(scene, data, tex, terrain) {
   }
   const bw = buildBoardwalks(data, terrain);
   if (bw.group.children.length) group.add(bw.group);
+
+  const islands = buildIslands(data, matGrass);
+  if (islands) group.add(islands);
 
   const waterMesh = new THREE.Mesh(waterPoly.build(), matWater);
   waterMesh.name = 'water';

@@ -90,6 +90,7 @@ scene.add(sun.target);
 
 /* ------------------------------------------------------------ 场景内容 */
 let world, player, camCtl, minimap, bigmap, labels, grid, crowd;
+let editorViewLock = null;   // 编辑器预览用的固定镜头，非空时跳过第三人称相机
 let textures = null, interior = null, outdoor = null, terrainRef = null;
 let look = { ...DEFAULT_LOOK };
 let shuttles = [], aboardBus = null;
@@ -741,6 +742,20 @@ async function boot() {
     started = true;
   }
 
+  // 预览镜头：俯视编辑器当前视口中心，缩放越小（看得越远）相机越高
+  function applyEditorView(v) {
+    if (!v || !isFinite(v.x) || !isFinite(v.z)) return;
+    const scale = Math.max(0.05, v.scale || 1);
+    const extent = Math.max(40, Math.min(3000, 900 / scale));   // 大约能看到多少米
+    editorViewLock = {
+      x: v.x, y: extent * 1.05, z: v.z + extent * 0.55,
+      tx: v.x, ty: 0, tz: v.z,
+    };
+    camera.position.set(editorViewLock.x, editorViewLock.y, editorViewLock.z);
+    camera.lookAt(editorViewLock.tx, editorViewLock.ty, editorViewLock.tz);
+  }
+  window.__applyEditorView = applyEditorView;
+
   // 编辑器实时预览：换一份 campus.json 数据，把场景重建一遍（不刷新页面）
   window.__rebuildFromData = (newData) => {
     try {
@@ -781,11 +796,46 @@ async function boot() {
     }
   };
 
+  // ---------------------------------------------------------- 数据热更新
+  // 编辑器保存后，开着的游戏页面自动重建，不用手动刷新。
+  // 编辑器里的 3D 预览是个 iframe，它自己走 postMessage，这里跳过。
+  const inPreviewFrame = window.self !== window.top;
+  if (!inPreviewFrame) {
+    let knownVersion = null;
+    const pollVersion = async () => {
+      try {
+        const j = await (await fetch('./api/version', { cache: 'no-store' })).json();
+        if (!j.ok) return;
+        if (knownVersion === null) { knownVersion = j.v; return; }
+        if (j.v !== knownVersion) {
+          knownVersion = j.v;
+          toast('地图数据已更新，正在重建…');
+          try {
+            const fresh = await (await fetch('./data/campus.json?v=' + Date.now(), { cache: 'no-store' })).json();
+            if (typeof window.__rebuildFromData === 'function') {
+              // 原地重建：保留角色位置，不闪屏
+              const res = window.__rebuildFromData(fresh);
+              if (!res.ok) location.reload();
+            } else {
+              location.reload();
+            }
+          } catch (e) {
+            location.reload();
+          }
+        }
+      } catch (e) { /* 服务没起来就算了 */ }
+    };
+    setInterval(pollVersion, 2500);
+    pollVersion();
+  }
+
   window.addEventListener('message', (ev) => {
     const m = ev.data;
     if (!m || typeof m !== 'object') return;
     if (m.type === 'guet:setData' && m.data) {
       const r = window.__rebuildFromData(m.data);
+      // 让预览镜头跟着编辑器的视角走，否则改了半天看不见变哪儿了
+      if (m.view) applyEditorView(m.view);
       if (ev.source) ev.source.postMessage({ type: 'guet:rebuilt', result: r }, '*');
     } else if (m.type === 'guet:ping') {
       if (ev.source) ev.source.postMessage({ type: 'guet:pong' }, '*');
@@ -1460,7 +1510,13 @@ function animate() {
         player.mesh.position.set(seat.x, seat.y, seat.z);
         player.mesh.rotation.y = aboardBus.group.rotation.y;
       }
-      camCtl.update(dt, player);
+      if (editorViewLock) {
+        // 预览模式：镜头固定在编辑器视口，不跟角色走
+        camera.position.set(editorViewLock.x, editorViewLock.y, editorViewLock.z);
+        camera.lookAt(editorViewLock.tx, editorViewLock.ty, editorViewLock.tz);
+      } else {
+        camCtl.update(dt, player);
+      }
       labels?.update(player);
 
       // 交互提示：上车 > 出楼 > 下车 > 上摆渡车 > 骑车 > 进楼
