@@ -9,6 +9,9 @@ data/tex-backups/
 # DEM 瓦片缓存：跑 tools/build_terrain.py 会自动重新下载
 data/dem_cache/
 
+# 部署用的临时密钥（私钥绝不提交）
+.deploy/
+
 # 临时文件
 *.tmp
 *.tmp-*
